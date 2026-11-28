@@ -1,0 +1,54 @@
+/* Локальные шрифты: ни одного внешнего запроса, работает офлайн.
+   Zen Maru Gothic — http://zenmaru.com (SIL OFL 1.1)
+   Unbounded — Zeta178 / Radovan Pejić (SIL OFL 1.1)
+   Сгенерировано build/build_fonts.py; исходники и лицензии: data/_fontsrc/
+*/
+@font-face {
+  font-family: "Unbounded";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/unbounded-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Unbounded";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/unbounded-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Unbounded";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("fonts/unbounded-800.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Zen Maru Gothic";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/zmg-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Zen Maru Gothic";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/zmg-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Zen Maru Gothic";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/zmg-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Zen Maru Gothic";
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url("fonts/zmg-900.woff2") format("woff2");
+}

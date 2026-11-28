@@ -1,0 +1,1332 @@
+/* Тренажёр: карточки, тесты с вариантами и ввод ответа. */
+(function () {
+  "use strict";
+  var JLPT = window.JLPT;
+  var esc = JLPT.esc, fu = JLPT.furigana;
+
+  /* kind: "drill" — интервальная тренировка (ответы идут в память),
+     "test" + test:true — тест на точность, карточки памяти не меняются. */
+  var MODES = [
+    { scope: "vocab", id: "flash", title: "Карточки слов", emoji: "🌸", kind: "drill", desc: "Японская карточка → перевод. Отмечайте, помните вы слово или нет: сложное возвращается чаще." },
+    { scope: "vocab", id: "choice-ru", title: "Слово → перевод", emoji: "🎴", kind: "drill", desc: "Показано японское слово, нужно выбрать русское значение." },
+    { scope: "vocab", id: "choice-jp", title: "Перевод → слово", emoji: "🔎", kind: "drill", desc: "Показано значение, нужно найти японское слово." },
+    { scope: "vocab", id: "reading", title: "Прочитай слово", emoji: "✍️", kind: "drill", desc: "Кандзи без фуриганы — введите чтение хираганой или ромадзи." },
+    { scope: "vocab", id: "typing", title: "Напиши слово", emoji: "⌨️", kind: "drill", desc: "Русское значение и чтение — наберите само слово кандзи или каной." },
+    { scope: "vocab", id: "example-blank", title: "Пропуск в предложении", emoji: "🧩", kind: "test", test: true, desc: "Тест: предложение с пропуском — подставьте подходящее по смыслу слово." },
+    { scope: "vocab", id: "listening", title: "Слово на слух", emoji: "🎧", kind: "test", test: true, desc: "Тест: слово произносится вслух — выберите, что это. Работает с локальной озвучкой или голосом системы." },
+    { scope: "vocab", id: "pos", title: "Часть речи", emoji: "🏷️", kind: "test", test: true, desc: "Тест: определите, какая это часть речи (существительное, глагол, прилагательное…)." },
+    { scope: "vocab", id: "mixed-test", title: "Смешанный тест N5/N4", emoji: "📝", kind: "test", test: true, mixed: true, desc: "Тест вперемешку: значение, чтение, пропуск в предложении и часть речи. Так проверяют на экзамене." },
+    { scope: "kanji", id: "flash", title: "Карточки кандзи", emoji: "🈯", kind: "drill", desc: "Иероглиф → чтения и значения." },
+    { scope: "kanji", id: "kanji-reading", title: "Чтение кандзи", emoji: "🔊", kind: "drill", desc: "Выберите верное онъёме или кунъёме иероглифа." },
+    { scope: "kanji", id: "kanji-meaning", title: "Значение кандзи", emoji: "💡", kind: "drill", desc: "Выберите значение иероглифа." },
+    { scope: "kanji", id: "kanji-strokes", title: "Сколько черточек", emoji: "🖊️", kind: "test", test: true, desc: "Тест на зрительную память: структура иероглифа и количество черточек." },
+    { scope: "kanji", id: "kanji-word", title: "Чтение в слове", emoji: "📗", kind: "test", test: true, desc: "Тест: иероглиф внутри слова — выберите, как он читается именно здесь." },
+    { scope: "kanji", id: "kanji-kanatype", title: "Напиши кандзи", emoji: "🖌️", kind: "test", test: true, desc: "Тест: по чтению и значению наберите иероглиф." },
+    { scope: "grammar", id: "flash", title: "Карточки грамматики", emoji: "📚", kind: "drill", desc: "Конструкция → значение, образование и пример." },
+    { scope: "grammar", id: "gram-meaning", title: "Конструкция → смысл", emoji: "🧩", kind: "drill", desc: "Выберите значение грамматической конструкции." },
+    { scope: "grammar", id: "gram-pattern", title: "Смысл → конструкция", emoji: "🎯", kind: "drill", desc: "По русскому значению нужно восстановить конструкцию." },
+    { scope: "grammar", id: "gram-example", title: "Что за конструкция?", emoji: "🔍", kind: "test", test: true, desc: "Тест: предложение на японском — определите использованную конструкцию." },
+    { scope: "grammar", id: "gram-blank", title: "Заполните пропуск", emoji: "✏️", kind: "test", test: true, desc: "Тест JLPT-формата: в предложении пропущена частица или форма — выберите подходящую." },
+    { scope: "sentence", id: "build", title: "Сбор предложения на слух", emoji: "🎧", kind: "test", test: true, desc: "Тест: предложение звучит, а вы собираете его из плиток-слов в правильном порядке." },
+    { scope: "sentence", id: "build-soft", title: "Предложение по переводу", emoji: "🧩", kind: "drill", desc: "Дан перевод предложения — соберите японский порядок слов из плиток. Подсказка с переводом всегда под рукой." }
+  ];
+  JLPT.trainModes = MODES;
+
+  function modeById(scope, id) {
+    for (var i = 0; i < MODES.length; i++) if (MODES[i].scope === scope && MODES[i].id === id) return MODES[i];
+    return null;
+  }
+
+  /* Озвучка в тренажёре: q.sayAsk произносится, когда вопрос показан (там,
+     где это не выдаёт ответ), q.say — после ответа. sayBtn — кнопка повтора. */
+  function firstReading(k) {
+    var s = k.say || [];
+    if (s.length) return s[0].t;
+    return (k.on || [])[0] || (k.kun || [])[0] || "";
+  }
+  function sayBtn(text, cls) {
+    if (!text || !JLPT.voiceOn()) return "";
+    return "<button class='say" + (cls ? " " + cls : "") + "' data-say=\"" + esc(text) + "\"" +
+      " title=\"Прослушать по-японски\" aria-label=\"Прослушать по-японски\">🔊</button>";
+  }
+  function autoSay(text) {
+    if (!text || !JLPT.voiceOn() || !JLPT.autoSayOn()) return;
+    JLPT.say(text);
+  }
+
+  /* ------------------------------------------------------ pools ---------- */
+  function poolFrom(list, kind) {
+    return list.map(function (item) {
+      var o = { kind: kind };
+      if (kind === "w") { o.key = "w:" + item.id; o.data = item; }
+      else if (kind === "k") { o.key = "k:" + item.char; o.data = item; }
+      else { o.key = "g:" + item.id; o.data = item; }
+      return o;
+    });
+  }
+  JLPT.pool = function (scope, level) {
+    if (scope === "vocab") return JLPT.vocab(level).then(poolFromFactory("w"));
+    if (scope === "kanji") {
+      return JLPT.kanji().then(function (list) {
+        var filtered = level ? list.filter(function (k) { return k.level === level; }) : list;
+        return poolFrom(filtered, "k");
+      });
+    }
+    if (scope === "sentence") {
+      // Пазлы предложений: плитки-слова собираются build_puzzles.py и лежат в data/puzzles.js.
+      return JLPT.puzzles(level).then(function (list) {
+        return list.map(function (p) { return { kind: "s", key: "s:" + p.id, data: p }; });
+      });
+    }
+    return JLPT.grammar().then(function (list) {
+      var filtered = level ? list.filter(function (g) { return g.level === level; }) : list;
+      return poolFrom(filtered, "g");
+    });
+  };
+  function poolFromFactory(kind) {
+    return function (list) { return poolFrom(list, kind); };
+  }
+
+  /* -------------------------------------------------- distractors ------- */
+  function pickOptions(correctText, pool, exclude, labeler, limit) {
+    var seen = {}; seen[correctText] = true;
+    var opts = [{ text: correctText, correct: true }];
+    var shuffled = JLPT.shuffle(pool);
+    for (var i = 0; i < shuffled.length && opts.length < (limit || 4); i++) {
+      var entry = shuffled[i];
+      if (entry === exclude) continue;
+      var label = labeler(entry);
+      if (!label || seen[label]) continue;
+      if (sameAnswer(correctText, label)) continue;
+      seen[label] = true;
+      opts.push({ text: label, correct: false });
+    }
+    return JLPT.shuffle(opts);
+  }
+  function sameAnswer(a, b) {
+    var na = String(a).toLowerCase().replace(/[\s;,.、。]/g, "");
+    var nb = String(b).toLowerCase().replace(/[\s;,.、。]/g, "");
+    return na === nb;
+  }
+
+  /* Дистракторы одного «похожего» класса: та же часть речи и близкая длина, чтобы
+     варианты не угадывались по форме. Если похожих не хватает — обычные варианты. */
+  function similarOptions(correctText, entry, pool, labeler, limit) {
+    var pos = (entry.data.pos || []).join("/");
+    var level = entry.data.level || "";
+    var len = String(correctText).length;
+    var near = JLPT.shuffle(pool.filter(function (e) {
+      if (e === entry) return false;
+      if (level && e.data.level !== level) return false;
+      if (pos && (e.data.pos || []).join("/") !== pos) return false;
+      var label = labeler(e);
+      if (!label) return false;
+      return Math.abs(String(label).length - len) <= 3 && !sameAnswer(correctText, label);
+    }));
+    if (near.length >= (limit || 4) - 1) {
+      var seen2 = {}; seen2[correctText] = true;
+      var out = [{ text: correctText, correct: true }];
+      for (var i = 0; i < near.length && out.length < (limit || 4); i++) {
+        var lab = labeler(near[i]);
+        if (!lab || seen2[lab]) continue;
+        seen2[lab] = true;
+        out.push({ text: lab, correct: false });
+      }
+      if (out.length >= 3) return JLPT.shuffle(out);
+    }
+    return pickOptions(correctText, pool, entry, labeler, limit);
+  }
+
+  /* -------------------------------------------------- примеры ----------- */
+  // Самый короткий пример со словом — из него удобно делать пропуск.
+  function bestExample(v) {
+    var list = (v.ex || []).filter(function (e) { return e && e.ja; });
+    if (!list.length) return null;
+    list.sort(function (a, b) { return String(a.ja).length - String(b.ja).length; });
+    for (var i = 0; i < list.length; i++) {
+      var text = String(list[i].fu || list[i].ja);
+      if (occurrences(text, v.word) === 1) return list[i];
+    }
+    return list[0];
+  }
+  function occurrences(hay, needle) {
+    var n = 0, at = hay.indexOf(needle);
+    while (at >= 0) { n++; at = hay.indexOf(needle, at + needle.length); }
+    return n;
+  }
+  // {漢字|かんじ} → канji или кана внутри текста
+  function plainText(fu) {
+    return String(fu || "").replace(/\{([^|{}]*)\|([^{}]*)\}/g, function (_, a, b) { return a || b; });
+  }
+  // Подсветка слова в тексте примера: возвращает [до, слово, после] или null.
+  function splitAround(text, word) {
+    var at = String(text).indexOf(word);
+    if (at < 0) return null;
+    if (occurrences(text, word) !== 1) return null;
+    return [String(text).slice(0, at), word, String(text).slice(at + word.length)];
+  }
+
+  /* -------------------------------------------------- parts of speech --- */
+  var POS_RU = {
+    n: "существительное", num: "числительное", ctr: "счётное слово", pn: "местоимение",
+    adv: "наречие", "adv-n": "наречие", "adv-to": "наречие с を", "adv-wo": "наречие с を",
+    adj: "прилагательное", "adj-i": "прилагательное на -い", "adj-na": "прилагательное на -な",
+    "adj-no": "прилагательное на -の", "adj-f": "определение от глагола/существительного",
+    "adj-ix": "прилагательное на -い", "adj-pn": "прилагательное-местоимение", nadj: "прилагательное",
+    v1: "глагол на -る (ихитё) ", v5: "глагол 5 группы", "v5u": "глагол 5 группы (-у)",
+    "v5k": "глагол 5 группы (-く)", "v5g": "глагол 5 группы (-ぐ)", "v5s": "глагол 5 группы (-す)",
+    "v5t": "глагол 5 группы (-つ)", "v5n": "глагол 5 группы (-ぬ)", "v5b": "глагол 5 группы (-ぶ)",
+    "v5m": "глагол 5 группы (-む)", "v5r": "глагол 5 группы (-る)", "v5aru": "глагол 5 группы (-aru)",
+    "v5vu": "глагол 5 группы (-vu)", "v5k-s": "глагол 5 группы (-く)", "v5r-i": "глагол 5 группы (-る)",
+    "v5u-s": "глагол 5 группы", v2a: "глагол 2 группы", v4: "глагол 4 группы", v6: "глагол 6 группы",
+    vk: "глагол くる", vs: "глагол-существительное на -する", "vs-i": "глагол на -する",
+    vt: "переходный глагол", vi: "непереходный глагол", vin: "непереходный глагол",
+    vtn: "переходный глагол", vsi: "глагол на -する", vst: "глагол на -する",
+    aux: "вспомогательное слово", "aux-v": "вспомогательный глагол", "aux-adj": "вспомогательное прилагательное",
+    cop: "связка (です)", par: "частица", conj: "союз", pref: "приставка", suf: "суффикс",
+    "n-pref": "существительное с приставкой", "n-suf": "существительное с суффиксом",
+    exp: "выражение", int: "восклицание", prt: "частица", unc: "без категории"
+  };
+  // Русская подпись из pos.json ("глагол 5 группы (-у)") всегда понятнее кода JMdict.
+  function posRuLabel(e) {
+    var p = e.data.pos || [];
+    return p[0] ? String(p[0]) : "";
+  }
+  function posQuestion(v) {
+    // варианты: только названия частей речи, без японских слов
+    var codes = (v.pos || []).slice();
+    if (!codes.length) return null;
+    var correct = POS_RU[codes[0]] || codes[0];
+    var labels = [];
+    Object.keys(POS_RU).forEach(function (c) {
+      var label = POS_RU[c];
+      if (codes.indexOf(c) >= 0) return;              // другой код той же части речи — не дистрактор
+      if (labels.indexOf(label) < 0) labels.push(label);
+    });
+    labels = JLPT.shuffle(labels).slice(0, 3);
+    var opts = JLPT.shuffle([{ text: correct, correct: true }].concat(labels.map(function (l) {
+      return { text: l, correct: false };
+    })));
+    return {
+      type: "choice", key: null,
+      prompt: "<div class='big'>" + fu(v.word) + "</div>" +
+              "<div class='answer-field'>" + (v.reading !== v.word ? fu(v.reading) : esc(v.romaji)) + "</div>",
+      question: "Какая это часть речи?",
+      options: opts, explain: v.word + " [" + v.reading + "] — " + v.ru + " · " + correct,
+      ask: v.reading, askAuto: true, say: v.reading
+    };
+  }
+
+  // Подсказка к материалу из vocab_hint (часть речи, пример в предложении, другие
+  // чтения/записи, радикалы иероглифов) — то, что помогает понять причину ошибки.
+  function entryHint(entry) {
+    if (!entry) return "";
+    if (entry.kind === "w") return JLPT.hintFor("vocab", entry.data.word);
+    if (entry.kind === "k") return JLPT.hintFor("kanji", entry.data.char);
+    var g = entry.data;
+    var bits = [];
+    if (g.formationRu) bits.push("образование: " + g.formationRu);
+    if (g.notes) bits.push(g.notes);
+    if (g.tags && g.tags.length && hintsPos) {
+      var names = g.tags.map(function (t) { return hintsPos[t]; }).filter(Boolean);
+      if (names.length) bits.push("тема: " + names.slice(0, 3).join(", "));
+    }
+    return bits.join(" · ");
+  }
+  function vocabExampleText(v) {
+    var ex = bestExample(v);
+    if (!ex) return "";
+    return fu(ex.fu || ex.ja) + (ex.ru ? " — " + ex.ru : "");
+  }
+
+  // Пояснение после ответа: что не так и как это запомнить. Собирается из того, что
+  // уже есть в базе: перевод, чтение, подсказка по слову и пример в предложении.
+  function buildExplain(q, entry, ok) {
+    var lines = [];
+    if (q.explain) lines.push({ cls: "main", html: fu(q.explain) });
+
+    if (!ok && entry) {
+      var hint = entryHint(entry);
+      if (hint) lines.push({ cls: "why", label: "почему так", html: esc(hint) });
+
+      if (entry.kind === "s") {
+        // Пазл-предложение: показываем собранное предложение и его перевод.
+        var p = entry.data;
+        lines.push({ cls: "right", label: "правильное предложение", html: JLPT.furigana(p.fu || p.t.join("")) });
+        if (p.ru) lines.push({ cls: "why", label: "перевод", html: esc(p.ru) });
+        if (p.sw) lines.push({ cls: "why", label: "из слова", html: esc(p.sw) });
+      }
+
+      if (entry.kind === "w") {
+        var v = entry.data;
+        // правильный вариант и перевод слова — чтобы ошибка была видна глазами
+        var right = "";
+        (q.options || []).forEach(function (o) { if (o.correct) right = o.text; });
+        if (right && q.type === "choice") {
+          lines.push({ cls: "right", label: "правильный ответ", html: esc(right) });
+        }
+        var exText = vocabExampleText(v);
+        if (exText) lines.push({ cls: "example", label: "пример", html: fu(exText) });
+      }
+    }
+
+    // пример к грамматике — полезен и при верном ответе
+    if (entry && entry.kind === "g" && ok) {
+      var g = entry.data, ex = (g.ex || [])[0];
+      if (ex) lines.push({ cls: "example", label: "пример", html: fu(ex.fu || ex.ja) + (ex.ru ? " — " + ex.ru : "") });
+    }
+    return lines;
+  }
+
+  function explainHtml(lines) {
+    if (!lines.length) return "";
+    return "<div class='explain'>" + lines.map(function (l) {
+      return "<div class='ex-line " + l.cls + "'>" +
+        (l.label ? "<span class='ex-label'>" + esc(l.label) + "</span>" : "") +
+        "<span>" + l.html + "</span></div>";
+    }).join("") + "</div>";
+  }
+
+  // После ответа под вопросом остаётся «лицевая» сторона задания: иероглиф или слово,
+  // с которого всё началось. Нажимаете — снова видите его и можете рассмотреть,
+  // не листая назад историю ответов.
+  function keepCardBtn(q) {
+    if (!q || !q.entry) return "";
+    var front = flashcardFront(q);
+    if (!front) return "";
+    q._keepFront = front;
+    return "<div class='row' style='margin-top:12px'>" +
+      "<button class='btn ghost' id='keep'>↺ Показать, о чём был вопрос</button></div>" +
+      "<div id='keepcard'></div>";
+  }
+  function wireKeepCard(q) {
+    var btn = document.getElementById("keep");
+    if (!btn) return;
+    btn.onclick = function () {
+      var holder = document.getElementById("keepcard");
+      if (!holder) return;
+      if (holder.innerHTML) { holder.innerHTML = ""; btn.textContent = "↺ Показать, о чём был вопрос"; return; }
+      holder.innerHTML = "<div class='flashcard kept'>" + q._keepFront + "</div>";
+      btn.textContent = "↺ Убрать карточку";
+    };
+  }
+  // Лицевая сторона для возврата: то же самое, что было в начале вопроса.
+  function flashcardFront(q) {
+    if (q.type === "flash") return q.front;
+    var e = q.entry;
+    if (!e) return "";
+    if (e.kind === "w") {
+      var v = e.data;
+      return "<div class='big'>" + fu(v.word) + "</div>" +
+             "<div class='answer-field'>" + esc(v.reading !== v.word ? v.reading : v.romaji) + "</div>";
+    }
+    if (e.kind === "k") {
+      var k = e.data;
+      return "<div class='big' style='font-size:76px'>" + esc(k.char) + "</div>" +
+             "<div class='kanji-meta'><span>オン: " + esc((k.on || []).join("・")) +
+             "</span><span>クン: " + esc((k.kun || []).join("・")) + "</span></div>";
+    }
+    if (e.kind === "s") {
+      var pz = e.data;
+      return "<div class='big' style='font-size:24px'>" + fu(pz.fu || pz.t.join("")) + "</div>" +
+             (pz.ru ? "<div class='answer-field'>" + esc(pz.ru) + "</div>" : "");
+    }
+    var g = e.data;
+    return "<div class='big'>" + esc(g.pattern) + "</div>" +
+           (g.romaji ? "<div class='answer-field'>" + esc(g.romaji) + "</div>" : "");
+  }
+
+  /* -------------------------------------------------- questions --------- */
+  function vocabQuestion(mode, entry, pool) {
+    var v = entry.data;
+    if (mode === "flash") {
+      return {
+        type: "flash", key: entry.key,
+        front: "<div class='big'>" + fu(v.word) + "</div>" +
+               "<div class='answer-field'>" + fu(v.reading !== v.word ? v.reading : "") + "</div>",
+        back: "<div class='answer-field'>" + esc(v.ru) + "</div>" +
+              "<div class='kanji-meta'><span>" + esc(v.romaji) + "</span><span>" + esc((v.pos || []).join(", ")) + "</span>" +
+              (v.ex[0] ? "<span>" + fu(v.ex[0].ja) + "</span>" : "") + "</div>",
+        explain: v.word + " [" + v.reading + "] — " + v.ru,
+        say: v.reading
+      };
+    }
+    if (mode === "choice-ru") {
+      var opts = pickOptions(v.ru, pool, entry, function (e) { return e.data.ru; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big'>" + fu(v.word) + "</div>" +
+                "<div class='answer-field'>" + (v.reading !== v.word ? fu(v.reading) : esc(v.romaji)) + "</div>",
+        question: "Что означает это слово?",
+        options: opts, explain: v.ru + " · " + (v.ex[0] ? fu(v.ex[0].ja) + " — " + v.ex[0].ru : ""),
+        ask: v.reading, askAuto: true, say: v.reading
+      };
+    }
+    if (mode === "choice-jp") {
+      var o2 = pickOptions(v.word, pool, entry, function (e) { return e.data.word; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:30px'>" + esc(v.ru) + "</div>",
+        question: "Какое японское слово так переводится?",
+        options: o2, explain: v.word + " [" + v.reading + "] — " + v.ru,
+        say: v.reading
+      };
+    }
+    if (mode === "reading") {
+      var acceptKana = JLPT.normKana(v.reading);
+      var acceptRo = JLPT.normRomaji(v.romaji);
+      return {
+        type: "type", key: entry.key,
+        prompt: "<div class='big'>" + esc(v.word) + "</div>",
+        question: "Введите чтение хираганой или ромадзи" +
+                  (v.ex[0] ? " · подсказка: " + esc(v.ex[0].ru) : ""),
+        check: function (input) {
+          var i = String(input || "");
+          if (JLPT.hasKana(i)) return JLPT.normKana(i) === acceptKana;
+          return JLPT.normRomaji(i) === acceptRo && acceptRo.length > 0;
+        },
+        expected: fu(v.reading) + " · " + esc(v.romaji),
+        explain: (v.ex[0] ? fu(v.ex[0].ja) + " — " + v.ex[0].ru : ""),
+        say: v.reading
+      };
+    }
+    if (mode === "typing") {
+      var acceptWord = String(v.word);
+      var acceptAlt = String(v.reading);
+      return {
+        type: "type", key: entry.key,
+        prompt: "<div class='big' style='font-size:30px'>" + esc(v.ru) + "</div>" +
+                "<div class='answer-field'>" + fu(v.reading !== v.word ? v.reading : "") + "</div>",
+        question: "Напишите это слово по-японски (кандзи или каною)",
+        check: function (input) {
+          var i = JLPT.normKana(String(input || ""));
+          return i === JLPT.normKana(acceptWord) || i === JLPT.normKana(acceptAlt);
+        },
+        expected: "<ruby>" + esc(acceptWord) + "</ruby>",
+        explain: v.word + " [" + v.reading + "] — " + v.ru,
+        ask: v.reading, askAuto: true, say: v.reading
+      };
+    }
+    if (mode === "listening") {
+      var o3 = similarOptions(v.reading, entry, pool, function (e) { return e.data.reading; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:26px'>🎧 послушайте и выберите слово</div>",
+        question: "Что прозвучало?",
+        options: o3.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
+        explain: v.word + " [" + v.reading + "] — " + v.ru,
+        ask: v.reading, askAuto: true, say: v.reading
+      };
+    }
+    if (mode === "pos") {
+      var q = posQuestion(v);
+      if (!q) return null;
+      q.key = entry.key;
+      return q;
+    }
+    if (mode === "example-blank") {
+      var ex = bestExample(v);
+      if (!ex) return null;
+      var parts = splitAround(plainText(ex.fu || ex.ja), v.word);
+      if (!parts) return null;
+      var o4 = similarOptions(v.word, entry, pool, function (e) { return e.data.word; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:26px'>" + fu(parts[0]) +
+                "<span class='blank'>＿＿＿</span>" + fu(parts[2]) + "</div>" +
+                "<div class='answer-field' style='font-size:16px'>" + esc(ex.ru || "") + "</div>",
+        question: "Какое слово пропущено?",
+        options: o4.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
+        explain: fu((ex.fu || ex.ja)) + " — " + (ex.ru || ""),
+        say: v.reading
+      };
+    }
+    return null;
+  }
+
+  function validReading(kanji, reading) {
+    var norm = JLPT.normKana(reading);
+    var lists = (kanji.on || []).concat(kanji.kun || []);
+    for (var i = 0; i < lists.length; i++) {
+      var r = String(lists[i]).replace(/[‧．.]/g, "").replace(/[々〻]/g, "");
+      if (JLPT.normKana(r) === norm) return true;
+      if (JLPT.normKana(reading).length > 1 && JLPT.normKana(r).indexOf(norm) === 0) return true;
+    }
+    return false;
+  }
+  function kanjiQuestion(mode, entry, pool) {
+    var k = entry.data;
+    var meta = "черточек: " + (k.strokes || "?") + (k.grade ? " · класс " + k.grade : "") +
+               (k.radical ? " · радикал " + k.radical : "");
+    if (mode === "flash") {
+      return {
+        type: "flash", key: entry.key,
+        front: "<div class='big' style='font-size:76px'>" + esc(k.char) + "</div><div class='kanji-meta'><span>" + meta + "</span></div>",
+        back: "<div class='answer-field'>" + esc(k.ru) + "</div>" +
+              "<div class='kanji-meta'><span>オン: " + esc((k.on || []).join("・")) + "</span><span>クン: " + esc((k.kun || []).join("・")) + "</span></div>",
+        explain: k.char + " — " + k.ru,
+        say: firstReading(k)
+      };
+    }
+    if (mode === "kanji-reading") {
+      var lists = (k.on || []).concat(k.kun || []);
+      var correct = lists.length ? lists[Math.floor(Math.random() * lists.length)].replace(/[‧．.]/g, "") : (k.on[0] || "");
+      var opts = pickOptions(correct, pool, entry, function (e) {
+        var d = e.data, l = (d.on || []).concat(d.kun || []);
+        return l.length ? l[Math.floor(Math.random() * l.length)].replace(/[‧．.]/g, "") : "";
+      });
+      opts.forEach(function (o) { o.correct = validReading(k, o.text); });
+      if (!opts.some(function (o) { return o.correct; })) opts[0] = { text: correct, correct: true };
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:76px'>" + esc(k.char) + "</div>",
+        question: "Выберите верное чтение этого иероглифа",
+        options: opts.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
+        explain: k.char + ": " + (k.on || []).join("・") + " / " + (k.kun || []).join("・") + " — " + k.ru,
+        say: correct
+      };
+    }
+    if (mode === "kanji-meaning") {
+      var o3 = pickOptions(k.ru, pool, entry, function (e) { return e.data.ru; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:76px'>" + esc(k.char) + "</div>",
+        question: "Что означает этот иероглиф?",
+        options: o3, explain: k.char + " — " + k.ru + " (" + meta + ")",
+        say: firstReading(k)
+      };
+    }
+    if (mode === "kanji-strokes") {
+      var trueN = k.strokes || 0;
+      var nums = [trueN];
+      while (nums.length < 4) {
+        var cand = Math.max(1, trueN + (Math.floor(Math.random() * 9) - 4));
+        if (nums.indexOf(cand) < 0) nums.push(cand);
+      }
+      var opts2 = JLPT.shuffle(nums).map(function (n) { return { text: String(n), correct: n === trueN }; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:76px'>" + esc(k.char) + "</div>",
+        question: "Сколько черточек в этом иероглифе?",
+        options: opts2, explain: k.char + " — " + trueN + " черточек · " + k.ru
+      };
+    }
+    if (mode === "kanji-word") {
+      // слово из базы, где этот иероглиф читается определённым образом
+      var words = (k.words || []).filter(function (w) {
+        return w && w.word && w.reading && String(w.word).indexOf(k.char) >= 0;
+      });
+      if (!words.length) return null;
+      var candidatesW = JLPT.shuffle(words);
+      var pair = null, parts = null, readingOfChar = "";
+      for (var ci = 0; ci < candidatesW.length && !pair; ci++) {
+        var cand = candidatesW[ci];
+        if (occurrences(String(cand.word), k.char) !== 1) continue;
+        var sp = splitAround(String(cand.word), k.char);
+        var rd = cutReading(cand.reading, cand.word, k.char);
+        if (!sp || !rd || rd.length > 4) continue;   // слишком длинный «хвост» — неясное чтение
+        pair = cand; parts = sp; readingOfChar = rd;
+      }
+      if (!pair) return null;
+
+      var others = JLPT.shuffle(words.filter(function (w) { return w !== pair; }));
+      var distractors = [];
+      for (var i = 0; i < others.length && distractors.length < 3; i++) {
+        var r = cutReading(others[i].reading, others[i].word, k.char);
+        if (!r || sameAnswer(r, readingOfChar)) continue;
+        if (distractors.indexOf(r) >= 0) continue;
+        distractors.push(r);
+      }
+      // не хватает слов с этим иероглифом — добираем чтениями других иероглифов того же уровня
+      var poolReadings = [];
+      JLPT.shuffle(pool).forEach(function (e) {
+        if (distractors.length >= 3) return;
+        var d = e.data, l = (d.on || []).concat(d.kun || []);
+        if (!l.length) return;
+        var cand = String(l[Math.floor(Math.random() * l.length)]).replace(/[‧．.]/g, "");
+        if (!cand || sameAnswer(cand, readingOfChar) || distractors.indexOf(cand) >= 0) return;
+        if (validReading(k, cand)) return;                       // не выдаём другое верное чтение
+        distractors.push(cand);
+      });
+      var opts3 = JLPT.shuffle([{ text: readingOfChar, correct: true }].concat(
+        distractors.map(function (d) { return { text: d, correct: false }; })));
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big'>" + fu(parts[0]) + "<span class='blank'>＿＿＿</span>" + fu(parts[2]) + "</div>",
+        question: "Как читается выделенный иероглиф в этом слове?",
+        options: opts3.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
+        explain: pair.word + " [" + pair.reading + "]" + (pair.ru ? " — " + pair.ru : ""),
+        ask: pair.word, askAuto: true, say: pair.word
+      };
+    }
+    if (mode === "kanji-kanatype") {
+      var accept = String(k.char);
+      return {
+        type: "type", key: entry.key,
+        prompt: "<div class='answer-field'>" + fu(firstReading(k)) + "</div>" +
+                "<div class='kanji-meta'><span>" + esc(k.ru) + "</span><span>черточек: " + (k.strokes || "?") + "</span></div>",
+        question: "Напишите этот иероглиф",
+        check: function (input) { return JLPT.normKana(String(input || "")) === JLPT.normKana(accept); },
+        expected: "<ruby>" + esc(accept) + "</ruby>",
+        explain: k.char + " [" + firstReading(k) + "] — " + k.ru,
+        say: firstReading(k)
+      };
+    }
+    return null;
+  }
+
+  // Чтение иероглифа внутри слова: позиция символа в слове -> кусок чтения.
+  // reading здесь — обычная кана слова (в экспорте kanji.words.reading уже без фуриганы),
+  // поэтому числа кан перед символом считаются по кандзи-префиксу слова.
+  function cutReading(reading, word, ch) {
+    var w = String(word), at = w.indexOf(ch);
+    if (at < 0) return "";
+    var kana = stripFurigana(String(reading));
+    var kanjiPrefix = 0;
+    for (var i = 0; i < at; i++) if (isKanji(w[i])) kanjiPrefix++;
+    var rest = kana.slice(kanjiPrefix);
+    if (!rest) return "";
+    var tailKanaCount = 0;
+    for (var j = at + 1; j < w.length; j++) if (!isKanji(w[j])) tailKanaCount++;
+    var avail = rest.length - tailKanaCount;
+    if (avail <= 0) return "";
+    return String(rest.slice(0, avail));
+  }
+  function isKanji(ch) { return (/[㐀-䶿一-鿿豈-﫿]/.test(String(ch))); }
+  function stripFurigana(text) {
+    return String(text || "").replace(/\{([^|{}]*)\|([^{}]*)\}/g, function (_, a, b) { return a || b; });
+  }
+
+  function grammarQuestion(mode, entry, pool) {
+    var g = entry.data;
+    var ex = g.ex[0];
+    if (mode === "flash") {
+      return {
+        type: "flash", key: entry.key,
+        front: "<div class='big'>" + esc(g.pattern) + "</div>" +
+               "<div class='answer-field'>" + esc(g.romaji || "") + "</div>",
+        back: "<div class='answer-field'>" + esc(g.ru) + "</div>" +
+              "<div class='kanji-meta'><span>" + esc(g.formationRu || "") + "</span></div>" +
+              (ex ? "<div class='example'><div class='ja'>" + fu(ex.fu) + "</div><div class='ru'>" + esc(ex.ru) + "</div></div>" : ""),
+        explain: g.pattern + " — " + g.ru,
+        say: ex ? ex.fu : ""
+      };
+    }
+    if (mode === "gram-meaning") {
+      var opts = pickOptions(g.ru, pool, entry, function (e) { return e.data.ru; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:40px'>" + esc(g.pattern) + "</div>" +
+                (g.romaji ? "<div class='answer-field'>" + esc(g.romaji) + "</div>" : ""),
+        question: "Что выражает эта конструкция?",
+        options: opts, explain: g.pattern + " — " + g.ru + (g.formationRu ? " · " + g.formationRu : ""),
+        say: ex ? ex.fu : ""
+      };
+    }
+    if (mode === "gram-pattern") {
+      var o2 = pickOptions(g.pattern, pool, entry, function (e) { return e.data.pattern; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:30px'>" + esc(g.ru) + "</div>",
+        question: "Какая конструкция так работает?",
+        options: o2, explain: g.pattern + " — " + g.ru,
+        say: ex ? ex.fu : ""
+      };
+    }
+    if (mode === "gram-example") {
+      var examples = g.ex.length ? g.ex : null;
+      if (!examples) return grammarQuestion("gram-meaning", entry, pool);
+      var e = examples[Math.floor(Math.random() * examples.length)];
+      var o3 = pickOptions(g.pattern, pool, entry, function (x) { return x.data.pattern; });
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:26px'>" + fu(e.fu) + "</div>" +
+                "<div class='answer-field' style='font-size:16px'>" + esc(e.ru) + "</div>",
+        question: "Какая конструкция здесь использована?",
+        options: o3, explain: g.pattern + " — " + g.ru + (g.formationRu ? " · " + g.formationRu : ""),
+        ask: e.fu, askAuto: true, say: e.fu
+      };
+    }
+    if (mode === "gram-blank") {
+      var exs = (g.ex || []).filter(function (x) { return x && plainText(x.fu || x.ja).length > 4; });
+      if (!exs.length) return grammarQuestion("gram-meaning", entry, pool);
+      // пропуск — хвост предложения: частица или окончание, которое даёт эта конструкция
+      var shuffledEx = JLPT.shuffle(exs);
+      var built = null;
+      for (var i = 0; i < shuffledEx.length && !built; i++) {
+        var ex = shuffledEx[i];
+        var cut = findBlankCut(plainText(ex.fu || ex.ja));
+        if (!cut) continue;
+        built = { ex: ex, head: cut.head, tail: cut.tail };
+      }
+      if (!built) return grammarQuestion("gram-meaning", entry, pool);
+
+      var correct = built.tail;
+      var seen4 = {}; seen4[correct] = true;
+      var opts = [{ text: correct, correct: true }];
+      // дистракторы — хвосты из примеров ДРУГИХ конструкций того же уровня
+      var candidates = [];
+      pool.forEach(function (x) {
+        if (x === entry) return;
+        (x.data.ex || []).forEach(function (o) {
+          var c = findBlankCut(plainText(o.fu || o.ja));
+          if (!c) return;
+          candidates.push(c.tail);
+        });
+      });
+      candidates = JLPT.shuffle(candidates.filter(function (t) { return !seen4[t]; }));
+      for (var j = 0; j < candidates.length && opts.length < 4; j++) {
+        if (seen4[candidates[j]]) continue;
+        seen4[candidates[j]] = true;
+        opts.push({ text: candidates[j], correct: false });
+      }
+      if (opts.length < 3) return grammarQuestion("gram-meaning", entry, pool);
+      opts = JLPT.shuffle(opts);
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:26px'>" + fu(built.head) + "<span class='blank'>＿＿＿</span></div>" +
+                "<div class='answer-field' style='font-size:16px'>" + esc(built.ex.ru || "") + "</div>",
+        question: "Что пропущено в конце предложения? (" + esc(g.pattern) + ")",
+        options: opts.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
+        explain: fu(built.ex.fu || built.ex.ja) + " — " + (built.ex.ru || "") + " · " + g.pattern + " " + g.ru,
+        ask: built.ex.fu || built.ex.ja, askAuto: true, say: built.ex.fu || built.ex.ja
+      };
+    }
+    return null;
+  }
+
+  // Разрез предложения для задания с пропуском: head + tail, где tail — хвостовая
+  // частица/окончание (то, что даёт сама конструкция). Хвост снимается посимвольно,
+  // потому что в японском слова не разделяются пробелами.
+  function findBlankCut(text) {
+    var t = String(text || "").replace(/[「」『』（）()]/g, "").trim();
+    if (!t) return null;
+    var chars = Array.prototype.slice.call(t);
+    for (var len = 1; len <= Math.min(8, chars.length - 1); len++) {
+      var tail = chars.slice(chars.length - len).join("");
+      var head = chars.slice(0, chars.length - len).join("");
+      if (!head) continue;
+      if (isKanaTail(tail)) return { head: head, tail: tail };
+    }
+    return null;
+  }
+  // Хвост должен быть грамматическим: вся кана и без финального тянущего знака ー.
+  function isKanaTail(tail) {
+    if (!/^[぀-ヿㇰ-ㇿ]+$/.test(tail)) return false;
+    if (/[ー]$/.test(tail)) return false;
+    return true;
+  }
+
+  var hintsPos = null;   // русские названия тем грамматики (заполняется перед сессией)
+
+  /* -------------------------------------------------- смешанный тест ---- */
+  // Вопросы вперемешку из нескольких режимов — как на экзамене.
+  var MIX_PLAN = {
+    vocab: ["choice-ru", "choice-jp", "reading", "example-blank", "pos"],
+    kanji: ["kanji-reading", "kanji-meaning", "kanji-word", "kanji-strokes"],
+    grammar: ["gram-meaning", "gram-pattern", "gram-example", "gram-blank"]
+  };
+  var MIX_LABEL = {
+    "choice-ru": "значение", "choice-jp": "слово по значению", reading: "чтение",
+    "example-blank": "пропуск в предложении", pos: "часть речи", typing: "написать слово",
+    listening: "на слух", flash: "карточка",
+    "kanji-reading": "чтение кандзи", "kanji-meaning": "значение кандзи",
+    "kanji-word": "чтение в слове", "kanji-strokes": "черточки", "kanji-kanatype": "написать кандзи",
+    "gram-meaning": "смысл конструкции", "gram-pattern": "конструкция",
+    "gram-example": "определить конструкцию", "gram-blank": "пропуск"
+  };
+  /* ------------------------------------- конструктор предложения -------- */
+  // Плитки-слова prepared build_puzzles.py: склейка плиток равна предложению без скобок
+  // и знаков препинания, поэтому ответ проверяется по порядку плиток, а не по строке.
+  function distractorTiles(answer, pool, count) {
+    var taken = {};
+    answer.forEach(function (t) { taken[t] = true; });
+    var out = [];
+    var shuffled = JLPT.shuffle(pool);
+    for (var i = 0; i < shuffled.length && out.length < count; i++) {
+      var other = shuffled[i].data;
+      if (!other || !other.t || !other.t.length) continue;
+      var candidate = other.t[Math.floor(Math.random() * other.t.length)];
+      if (!candidate || taken[candidate]) continue;
+      taken[candidate] = true;
+      out.push(candidate);
+    }
+    return out;
+  }
+
+  function sentenceQuestion(mode, entry, pool) {
+    var p = entry.data;
+    if (!p || !p.t || p.t.length < 2) return null;
+    var answer = p.t.slice();
+    var soft = mode === "build-soft";
+    var extra = distractorTiles(answer, pool, soft ? 2 : 3);
+    var tiles = JLPT.shuffle(answer.concat(extra)).map(function (text, i) {
+      return { id: "t" + i, text: text };
+    });
+    return {
+      key: entry.key,
+      type: "tiles",
+      question: soft ? "Соберите предложение по переводу" : "Послушайте и соберите предложение",
+      ask: p.fu,
+      say: p.fu,
+      tiles: tiles,
+      answer: answer,
+      translation: p.ru,
+      source: p.sw,
+      soft: soft,
+      tag: "пазл · " + p.level,
+      expected: JLPT.furigana(p.fu),
+      prompt: soft
+        ? "<div class='prompt-sub'><span class='ru'>" + esc(p.ru) + "</span></div>"
+        : "<div class='prompt-sub'><span class='count'>Плитка снизу встаёт в верхний ряд; клик по плитке в ряду вернёт её обратно.</span></div>",
+      check: function (sequence) {
+        if (!sequence || sequence.length !== answer.length) return false;
+        for (var i = 0; i < answer.length; i++) {
+          if (sequence[i] !== answer[i]) return false;
+        }
+        return true;
+      }
+    };
+  }
+
+  function buildMixed(scope, mode, entry, pool) {
+    var plan = MIX_PLAN[scope] || [];
+    if (!plan.length) return null;
+    // несколько попыток: не каждый материал подходит к каждому типу вопроса
+    var start = Math.floor(Math.random() * plan.length);
+    for (var i = 0; i < plan.length; i++) {
+      var sub = plan[(start + i) % plan.length];
+      var q = buildQuestion(scope, sub, entry, pool);
+      if (q) {
+        q.mode = mode; q.scope = scope; q.subMode = sub;
+        q.tag = MIX_LABEL[sub] || sub;
+        return q;
+      }
+    }
+    return null;
+  }
+
+  function buildQuestion(scope, mode, entry, pool) {
+    var q = null;
+    if (mode === "mixed-test") q = buildMixed(scope, mode, entry, pool);
+    else if (scope === "sentence") q = sentenceQuestion(mode, entry, pool);
+    else if (scope === "vocab") q = vocabQuestion(mode, entry, pool);
+    else if (scope === "kanji") q = kanjiQuestion(mode, entry, pool);
+    else q = grammarQuestion(mode, entry, pool);
+    if (q && q.key === undefined) return null;
+    if (q) { q.scope = scope; q.mode = mode; }
+    return q;
+  }
+
+  /* -------------------------------------------------- session ----------- */
+  function startSession(cfg, mount) {
+    var pool = cfg.pool, queue = cfg.queue, idx = 0;
+    var right = 0, wrong = 0, streak = 0, bestStreak = 0, mistakes = [];
+    var started = Date.now();
+    var answered = [];
+    var keyFilter = cfg.keys ? new Set(cfg.keys) : null;
+    if (keyFilter) {
+      queue = queue.filter(function (entry) { return keyFilter.has(entry.key); });
+      var extra = pool.filter(function (entry) { return keyFilter.has(entry.key) && queue.indexOf(entry) < 0; });
+      queue = queue.concat(extra);
+    }
+    if (!queue.length) {
+      mount.innerHTML = "<div class='empty'>Нет материала для тренировки — выберите другой уровень или набор.</div>";
+      return;
+    }
+    var levelText = cfg.level ? cfg.level : "N5 + N4";
+    var mode = modeById(cfg.scope, cfg.mode);
+    var isTest = !!cfg.test;
+
+    function gradeAnswer(entry, ok) {
+      // В тесте карточка памяти не двигается: тест показывает уровень, а не учит.
+      if (!isTest && entry) JLPT.grade(entry.key, ok);
+      // Journey-станции следят за тем, какие элементы остановки уже закрыты.
+      if (cfg.onAnswer) cfg.onAnswer(entry ? entry.key : null, ok);
+    }
+
+    function clockText() {
+      return Math.max(0, Math.round((Date.now() - started) / 1000)) + " с";
+    }
+
+    function tickClock() {
+      var el = document.getElementById("clock");
+      if (el) el.textContent = clockText();
+    }
+
+    function renderShell(body) {
+      var done = right + wrong;
+      var total = queue.length;
+      mount.innerHTML =
+        "<div class='session'>" +
+          "<div class='row' style='justify-content:space-between;margin-bottom:12px'>" +
+            "<div class='session-stats'>" +
+              "<span class='pill'>" + esc(mode ? mode.title : cfg.mode) + " · " + esc(cfg.scopeLabel) + " · " + esc(levelText) + "</span>" +
+              (isTest ? "<span class='pill mode-kind test'>тест на точность</span>" : "") +
+              "<span class='pill'>" + (done + 1) + " / " + total + "</span>" +
+              "<span class='pill'>верных " + right + " · ошибочных " + wrong + "</span>" +
+              (isTest ? "<span class='pill' id='clock'>" + clockText() + "</span>" : "") +
+              (streak >= 3 ? "<span class='pill streak'>серия " + streak + " 🔥</span>" : "") +
+            "</div>" +
+            "<button class='btn ghost' id='quit'>Завершить</button>" +
+          "</div>" +
+          "<div class='progress-line'><i style='width:" + Math.round((done / total) * 100) + "%'></i></div>" +
+          body +
+        "</div>";
+      var quit = document.getElementById("quit");
+      if (quit) quit.onclick = finish;
+    }
+
+    function current() {
+      var entry = queue[idx];
+      var q = buildQuestion(cfg.scope, cfg.mode, entry, pool);
+      if (!q) { idx++; return null; }
+      q.entry = entry;
+      mount._session = { q: q };   // доступно автотесту логики (проверка правильности ответов)
+      return q;
+    }
+
+    function renderQuestion() {
+      if (idx >= queue.length) {
+        if (!answered.length) {
+          mount.innerHTML = "<div class='empty'>Для этого режима в выбранном наборе нет подходящего материала.</div>";
+          return;
+        }
+        return finish();
+      }
+      var q = current();
+      if (!q) return renderQuestion();
+      if (q.type === "flash") {
+        renderShell(
+          "<div class='prompt'>Карточка " + (idx + 1) + " — нажмите, чтобы перевернуть" +
+            sayBtn(q.ask, "inline") + "</div>" +
+          "<div class='flashcard' id='fc'>" + q.front +
+            "<div class='flip-hint'>нажмите / пробел · или свайп ← →</div></div>" +
+          "<div id='fb'></div>"
+        );
+        var fc = document.getElementById("fc");
+        var flipped = false;
+
+        function applyGrade(grade) {
+          var ok = grade === 2;
+          var half = grade === 1;
+          if (!isTest) JLPT.grade(q.key, ok ? true : (half && JLPT.item(q.key).box >= 2));
+          if (cfg.onAnswer) cfg.onAnswer(q.key, ok);
+          if (ok) { right++; streak++; } else { wrong++; mistakes.push(q); streak = 0; }
+          answered.push({ key: q.key, ok: ok });
+          bestStreak = Math.max(bestStreak, streak);
+          JLPT.beep(ok ? "ok" : "no");
+          idx++;
+          renderQuestion();
+        }
+
+        function showFront() {
+          flipped = false;
+          fc.innerHTML = q.front + "<div class='flip-hint'>нажмите / пробел — перевернуть обратно" +
+            " · свайп ← → тоже переворачивает</div>";
+          var backBtn = document.getElementById("toBack");
+          if (backBtn) backBtn.onclick = flip;
+        }
+
+        function flip() {
+          flipped = true;
+          fc.innerHTML = q.back + "<div class='flip-hint'>нажмите на карточку — снова иероглиф или слово ·" +
+            " свайп → «помню», свайп ← «не помню»</div>";
+          autoSay(q.say);
+          var hint = entryHint(q.entry);
+          document.getElementById("fb").innerHTML =
+            (hint ? explainHtml([{ cls: "why", label: "подсказка", html: esc(hint) }]) : "") +
+            "<div class='row' style='margin-top:16px'>" +
+            "<button class='btn ghost' id='toBack'>↺ Снова показать слово</button>" +
+            "<button class='btn pink' data-grade='0'>Не помню</button>" +
+            "<button class='btn violet' data-grade='1'>Почти</button>" +
+            "<button class='btn' data-grade='2'>Помню</button>" +
+            "</div>";
+          var toBack = document.getElementById("toBack");
+          if (toBack) toBack.onclick = showFront;
+          Array.prototype.forEach.call(document.querySelectorAll("[data-grade]"), function (b) {
+            b.onclick = function () { applyGrade(parseInt(b.getAttribute("data-grade"), 10)); };
+          });
+        }
+
+        // Клик по карточке переворачивает её в обе стороны: слово → перевод → снова слово.
+        var swiped = false;
+        fc.onclick = function () {
+          if (swiped) { swiped = false; return; }
+          if (flipped) showFront(); else flip();
+        };
+
+        /* Свайп пальцем. На лицевой стороне любое горизонтальное движение переворачивает
+           карточку, на обороте → вправо означает «помню», ← — «не помню». Короткий сдвиг
+           (меньше 45 px) считается обычным тапом и ничего не отмечает. */
+        var swipe = null;
+        fc.onpointerdown = function (e) {
+          if (e.pointerType === "mouse") return;
+          swipe = { x: e.clientX, y: e.clientY, dx: 0, id: e.pointerId };
+          fc.classList.add("dragging");
+        };
+        fc.onpointermove = function (e) {
+          if (!swipe || e.pointerId !== swipe.id) return;
+          swipe.dx = e.clientX - swipe.x;
+          var dy = Math.abs(e.clientY - swipe.y);
+          if (Math.abs(swipe.dx) > dy) {
+            var shift = Math.max(-80, Math.min(80, swipe.dx * 0.45));
+            fc.style.transform = "translateX(" + shift + "px) rotate(" + (shift / 22) + "deg)";
+          }
+        };
+        function releaseSwipe(dx, byFinger) {
+          var active = !!swipe;
+          swipe = null;
+          fc.classList.remove("dragging");
+          fc.style.transform = "";
+          if (!byFinger) return;
+          if (!active && Math.abs(dx) < 45) return;
+          if (Math.abs(dx) < 45) return;
+          swiped = true;
+          if (!flipped) { flip(); }
+          else if (dx > 0) { applyGrade(2); }
+          else { applyGrade(0); }
+        }
+        fc.onpointerup = function (e) {
+          if (!swipe) return;
+          releaseSwipe(swipe.dx, e.pointerType !== "mouse");
+        };
+        fc.onpointercancel = function () {
+          swipe = null;
+          fc.classList.remove("dragging");
+          fc.style.transform = "";
+        };
+
+        mount._flip = function () { if (flipped) showFront(); else flip(); };
+        mount._grade = applyGrade;
+        mount._swipe = function (dx) { releaseSwipe(dx, true); };
+        mount._type = null;
+        return;
+      }
+      if (q.type === "choice") {
+        var optsHtml = q.options.map(function (o, i) {
+          return "<button class='opt' data-i='" + i + "'><b>" + (i + 1) + ".</b> " + (o.html || esc(o.text)) + "</button>";
+        }).join("");
+        renderShell(
+          "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
+            esc(q.question) + sayBtn(q.ask, "inline") + "</div>" + q.prompt +
+          "<div class='opts' id='opts'>" + optsHtml + "</div><div id='fb'></div>"
+        );
+        if (q.askAuto) autoSay(q.ask);
+        mount._flip = null; mount._type = null;
+        var buttons = document.querySelectorAll("#opts .opt");
+        Array.prototype.forEach.call(buttons, function (b) {
+          b.onclick = function () { answerChoice(parseInt(b.getAttribute("data-i"), 10)); };
+        });
+        function answerChoice(i) {
+          var chosen = q.options[i];
+          if (chosen._done) return;
+          Array.prototype.forEach.call(buttons, function (b) {
+            var o = q.options[parseInt(b.getAttribute("data-i"), 10)];
+            b.disabled = true;
+            if (o.correct) b.classList.add("correct");
+            else if (o === chosen) b.classList.add("wrong");
+            else b.classList.add("dim");
+          });
+          var ok = !!chosen.correct;
+          gradeAnswer(q.entry, ok);
+          if (ok) { right++; streak++; } else { wrong++; mistakes.push(q); streak = 0; }
+          answered.push({ key: q.key, ok: ok });
+          bestStreak = Math.max(bestStreak, streak);
+          JLPT.beep(ok ? "ok" : "no");
+          autoSay(q.say);
+          var lines = buildExplain(q, q.entry, ok);
+          document.getElementById("fb").innerHTML =
+            "<div class='feedback " + (ok ? "ok" : "no") + "'>" + (ok ? "Верно." : "Неверно.") + "</div>" +
+            explainHtml(lines) +
+            keepCardBtn(q) +
+            "<div class='row' style='margin-top:14px'>" + sayBtn(q.say) +
+            "<button class='btn' id='next'>Далее →</button></div>";
+          wireKeepCard(q);
+          var next = document.getElementById("next");
+          next.onclick = function () { idx++; renderQuestion(); };
+          next.focus();
+        }
+        mount._answer = answerChoice;
+        return;
+      }
+      if (q.type === "tiles") {
+        /* Конструктор предложения: плитки-слова вставляют в верхний ряд, ряд можно
+           разобрать обратно, проверка — по порядку плиток. */
+        var placed = [];
+        var settled = false;
+        renderShell(
+          "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
+            esc(q.question) + sayBtn(q.ask, "inline") + "</div>" + q.prompt +
+          "<div class='tiles-build'>" +
+            "<div class='build-slot' id='slot'></div>" +
+            "<div class='tiles' id='tiles'></div>" +
+          "</div>" +
+          "<div class='row' style='margin-top:14px'>" +
+            "<button class='btn violet' id='resay'>🔊 ещё раз</button>" +
+            "<button class='btn ghost' id='show-ru'>перевод</button>" +
+            "<button class='btn' id='check'>Проверить</button>" +
+          "</div><div id='fb'></div>"
+        );
+        autoSay(q.ask);
+
+        var tilesEl = document.getElementById("tiles");
+        var slotEl = document.getElementById("slot");
+
+        function drawSlot() {
+          if (!placed.length) {
+            slotEl.innerHTML = "<span class='slot-hint'>плитки встанут сюда по порядку</span>";
+            return;
+          }
+          slotEl.innerHTML = placed.map(function (p, i) {
+            return "<button class='tile placed' data-p='" + i + "'>" + esc(p.text) + "</button>";
+          }).join("");
+          Array.prototype.forEach.call(slotEl.querySelectorAll("[data-p]"), function (b) {
+            b.onclick = function () {
+              if (settled) return;
+              placed.splice(parseInt(b.getAttribute("data-p"), 10), 1);
+              drawAll();
+            };
+          });
+        }
+
+        function drawTiles() {
+          tilesEl.innerHTML = q.tiles.map(function (t) {
+            var used = placed.some(function (p) { return p.id === t.id; });
+            return "<button class='tile" + (used ? " used" : "") + "' data-t='" + t.id + "'>" +
+                   esc(t.text) + "</button>";
+          }).join("");
+          Array.prototype.forEach.call(tilesEl.querySelectorAll("[data-t]"), function (b) {
+            b.onclick = function () {
+              if (settled) return;
+              var id = b.getAttribute("data-t");
+              if (placed.some(function (p) { return p.id === id; })) return;
+              var tile = q.tiles.filter(function (t) { return t.id === id; })[0];
+              if (tile) placed.push({ id: tile.id, text: tile.text });
+              drawAll();
+            };
+          });
+        }
+        function drawAll() { drawSlot(); drawTiles(); }
+        drawAll();
+
+        function showTranslation() {
+          var fb = document.getElementById("fb");
+          if (!fb || fb.getAttribute("data-ru") === "1") return;
+          fb.setAttribute("data-ru", "1");
+          fb.innerHTML = explainHtml([{ cls: "why", label: "перевод предложения",
+            html: esc(q.translation) }]) + fb.innerHTML;
+        }
+        document.getElementById("resay").onclick = function () { JLPT.say(q.say); };
+        document.getElementById("show-ru").onclick = showTranslation;
+
+        function checkTiles() {
+          if (settled) return;
+          if (!placed.length) { showTranslation(); return; }
+          settled = true;
+          var sequence = placed.map(function (p) { return p.text; });
+          var ok = !!q.check(sequence);
+          gradeAnswer(q.entry, ok);
+          if (ok) { right++; streak++; } else { wrong++; mistakes.push(q); streak = 0; }
+          answered.push({ key: q.key, ok: ok });
+          bestStreak = Math.max(bestStreak, streak);
+          JLPT.beep(ok ? "ok" : "no");
+          autoSay(q.say);
+          var compare = q.answer.map(function (text, i) {
+            var good = sequence[i] === text;
+            return "<span class='tile small " + (good ? "ok" : "no") + "'>" + esc(text) + "</span>";
+          }).join("");
+          var lines = [{ cls: "right", label: "правильное предложение", html: q.expected },
+                       { cls: "why", label: "перевод", html: esc(q.translation) }];
+          if (q.source) lines.push({ cls: "why", label: "из слова", html: esc(q.source) });
+          document.getElementById("fb").innerHTML =
+            "<div class='feedback " + (ok ? "ok" : "no") + "'>" +
+            (ok ? "Верно — порядок слов правильный." : "Порядок слов не совпал.") + "</div>" +
+            explainHtml(lines) +
+            "<div class='tiles-compare'><span class='count'>проверка по плиткам:</span>" + compare + "</div>" +
+            keepCardBtn(q) +
+            "<div class='row' style='margin-top:14px'>" + sayBtn(q.say) +
+            "<button class='btn' id='next'>Далее →</button></div>";
+          wireKeepCard(q);
+          Array.prototype.forEach.call(document.querySelectorAll(".tiles-build .tile"), function (b) {
+            b.disabled = true;
+          });
+          document.getElementById("check").disabled = true;
+          var next = document.getElementById("next");
+          next.onclick = function () { idx++; renderQuestion(); };
+          next.focus();
+        }
+        document.getElementById("check").onclick = checkTiles;
+
+        mount._flip = null; mount._type = null; mount._answer = null;
+        mount._tilesSet = function (texts) {
+          placed = [];
+          var free = q.tiles.slice();
+          texts.forEach(function (text) {
+            for (var i = 0; i < free.length; i++) {
+              if (free[i].text === text) {
+                placed.push({ id: free[i].id, text: free[i].text });
+                free.splice(i, 1);
+                return;
+              }
+            }
+          });
+          drawAll();
+        };
+        mount._tilesCheck = checkTiles;
+        return;
+      }
+      // typed answer
+      renderShell(
+        "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
+          esc(q.question) + sayBtn(q.ask, "inline") + "</div>" + q.prompt +
+        "<div class='row' style='margin-top:18px'>" +
+          "<input class='input' id='ans' autocomplete='off' autocapitalize='off' autocorrect='off'" +
+          " spellcheck='false' lang='ja' placeholder='ваш ответ' style='flex:1;min-width:220px'>" +
+          "<button class='btn' id='check'>Проверить</button>" +
+        "</div><div id='fb'></div>"
+      );
+      var input = document.getElementById("ans");
+      input.focus();
+      var checked = false;
+      function checkType() {
+        if (checked) return;
+        var value = input.value;
+        if (!value.trim()) { input.focus(); return; }
+        checked = true;
+        var ok = !!q.check(value);
+        gradeAnswer(q.entry, ok);
+        if (ok) { right++; streak++; } else { wrong++; mistakes.push(q); streak = 0; }
+        answered.push({ key: q.key, ok: ok });
+        bestStreak = Math.max(bestStreak, streak);
+        JLPT.beep(ok ? "ok" : "no");
+        autoSay(q.say);
+        input.disabled = true;
+        document.getElementById("check").disabled = true;
+        var lines = buildExplain(q, q.entry, ok);
+        document.getElementById("fb").innerHTML =
+          "<div class='feedback " + (ok ? "ok" : "no") + "'>" +
+          (ok ? "Верно." : "Неверно.") + "</div>" +
+          explainHtml([{ cls: "right", label: "правильный ответ", html: q.expected }].concat(lines)) +
+          keepCardBtn(q) +
+          "<div class='row' style='margin-top:14px'>" + sayBtn(q.say) +
+          "<button class='btn' id='next'>Далее →</button></div>";
+        wireKeepCard(q);
+        var next = document.getElementById("next");
+        next.onclick = function () { idx++; renderQuestion(); };
+        next.focus();
+      }
+      document.getElementById("check").onclick = checkType;
+      input.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); checkType(); } };
+      mount._flip = null; mount._type = input;
+    }
+
+    function finish() {
+      var done = right + wrong;
+      var accuracy = done ? Math.round((right / done) * 100) : 0;
+      var seconds = Math.max(1, Math.round((Date.now() - started) / 1000));
+      JLPT.logSession({
+        at: Date.now(), scope: cfg.scope, mode: cfg.mode, level: cfg.level || "N5+N4",
+        test: !!isTest, asked: done, right: right, wrong: wrong,
+        accuracy: accuracy, seconds: seconds, bestStreak: bestStreak
+      });
+      var verdict = "";
+      if (isTest && done) {
+        // Порог прохождения для JLPT N5/N4 — около 60–75% правильных ответов.
+        verdict = accuracy >= 80 ? "Отличный результат — материал этого уровня вы держите." :
+          accuracy >= 60 ? "Уровень проходной. Закрепите ошибки ниже, и будет уверенно." :
+            "Пока рано: сначала потренируйте этот материал в карточках, потом вернитесь к тесту.";
+        verdict = "<div class='feedback " + (accuracy >= 60 ? "ok" : "no") + "' style='margin-top:14px'>" +
+          esc(verdict) + "</div>";
+      }
+      // Список ошибок: то же пояснение, что было после неверного ответа — перевод,
+      // подсказка по слову и пример. Кнопка под каждой строкой возвращает иероглиф
+      // или слово, с которого начинался вопрос.
+      var wrongHtml = mistakes.slice(0, 12).map(function (q, n) {
+        var lines = buildExplain(q, q.entry, false);
+        var front = flashcardFront(q);
+        return "<div class='example mistake' data-keeprow='" + n + "'>" +
+          (front ? "<div class='ja keep-front' data-keep='" + n + "'>" + front + "</div>" : "") +
+          explainHtml(lines) +
+          (q.tag ? "<div class='ru'>" + esc(q.tag) + "</div>" : "") +
+          (front ? "<button class='btn ghost mini' data-show='" + n + "'>↺ показать иероглиф или слово</button>" : "") +
+          "</div>";
+      }).join("");
+      mount.innerHTML =
+        "<div class='session'>" +
+          "<div class='prompt'>" + (isTest ? "Тест завершён" : "Тренировка завершена") + " · " +
+            esc(mode ? mode.title : cfg.mode) + "</div>" +
+          "<div class='big'>" + accuracy + "%</div>" +
+          "<div class='session-stats' style='margin-top:12px'>" +
+            "<span class='pill'>ответов " + done + "</span>" +
+            "<span class='pill'>верных " + right + "</span>" +
+            "<span class='pill'>ошибочных " + wrong + "</span>" +
+            "<span class='pill'>лучшая серия " + bestStreak + "</span>" +
+            "<span class='pill'>" + seconds + " с</span>" +
+          "</div>" + verdict +
+          (mistakes.length
+            ? "<h3 style='margin-top:20px'>Ошибочные моменты</h3>" + wrongHtml +
+              "<div class='row' style='margin-top:16px'><button class='btn pink' id='redo'>Потренировать ошибки</button></div>"
+            : "<div class='feedback ok' style='margin-top:16px'>Ни одной ошибки — отлично! すごい！</div>") +
+          "<div class='row' style='margin-top:14px'>" +
+            "<button class='btn violet' id='again'>Ещё раунд</button>" +
+            "<a class='btn ghost' href='#/train'>Выбрать другой режим</a>" +
+          "</div>" +
+        "</div>";
+      var redo = document.getElementById("redo");
+      if (redo) {
+        redo.onclick = function () {
+          JLPT.train({
+            scope: cfg.scope, scopeLabel: cfg.scopeLabel, mode: cfg.mode, level: cfg.level,
+            test: false, pool: pool,
+            queue: queue.filter(function (e) { return mistakes.some(function (q) { return q.key === e.key; }); }),
+            keys: mistakes.map(function (q) { return q.key; }),
+            start: function (m) { cfg.start(m); }
+          }, mount);
+        };
+      }
+      var again = document.getElementById("again");
+      if (again) again.onclick = function () { cfg.start(mount); };
+
+      // «Показать иероглиф или слово» в списке ошибок: прячет и возвращает строку.
+      Array.prototype.forEach.call(document.querySelectorAll("[data-show]"), function (b) {
+        var n = b.getAttribute("data-show");
+        var row = document.querySelector(".mistake[data-keeprow='" + n + "']") || b.parentNode;
+        b.onclick = function () {
+          var front = row.querySelector(".keep-front");
+          if (!front) return;
+          var hidden = front.style.display === "none";
+          front.style.display = hidden ? "" : "none";
+          b.textContent = hidden ? "↺ спрятать иероглиф или слово" : "↺ показать иероглиф или слово";
+        };
+      });
+      if (cfg.onFinish) {
+        cfg.onFinish({ asked: done, right: right, wrong: wrong, accuracy: accuracy, seconds: seconds });
+      }
+      mount._flip = null; mount._type = null; mount._answer = null;
+    }
+
+    document.onkeydown = function (e) {
+      if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+      if (e.key === " " && mount._flip) { e.preventDefault(); mount._flip(); }
+      if ((e.key === "Enter") && document.getElementById("next")) { e.preventDefault(); document.getElementById("next").click(); }
+      if (/^[1-9]$/.test(e.key) && mount._answer) {
+        var i = parseInt(e.key, 10) - 1;
+        var btns = document.querySelectorAll("#opts .opt");
+        if (btns[i]) btns[i].click();
+      }
+    };
+
+    renderQuestion();
+    if (isTest) setInterval(tickClock, 1000);
+  }
+
+  // Подсказки и русские названия тем загружаются до начала сессии: пояснение после
+  // ответа строится из них. Если чанк недоступен — тренировка работает без подсказок.
+  JLPT.train = function (cfg, mount) {
+    Promise.resolve(JLPT.hints ? JLPT.hints() : null).then(function (hintsData) {
+      if (hintsData && hintsData.pos) hintsPos = hintsData.pos;
+      startSession(cfg, mount);
+    });
+  };
+})();
