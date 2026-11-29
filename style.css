@@ -565,6 +565,10 @@ section.playing .mini-grid { display: none; }
 .mini-grid { display: grid; gap: 10px; margin-top: 10px; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
 .mini-game h3 { font-size: 15px; }
 .mini-game.empty-game { opacity: .55; }
+/* мини-игра сдана: в ней набраны нужные 85% верных ответов */
+.mini-game.passed { border-color: #b7e3cd; background: linear-gradient(180deg, #f2fbf6, #fff 70%); }
+.pill.ok { border-color: #b7e3cd; background: #e4f8ef; color: #146c53; }
+.pill.no { border-color: #f2c6ce; background: #ffe9ec; color: #a12234; }
 .circuit-note { margin-top: 4px; }
 
 @media (min-width: 900px) {

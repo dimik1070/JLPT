@@ -44,10 +44,11 @@
     if (s.length) return s[0].t;
     return (k.on || [])[0] || (k.kun || [])[0] || "";
   }
-  function sayBtn(text, cls) {
+  function sayBtn(text, cls, title) {
     if (!text || !JLPT.voiceOn()) return "";
+    var hint = title || "Прослушать по-японски";
     return "<button class='say" + (cls ? " " + cls : "") + "' data-say=\"" + esc(text) + "\"" +
-      " title=\"Прослушать по-японски\" aria-label=\"Прослушать по-японски\">🔊</button>";
+      " title=\"" + esc(hint) + "\" aria-label=\"" + esc(hint) + "\">🔊</button>";
   }
   function autoSay(text) {
     if (!text || !JLPT.voiceOn() || !JLPT.autoSayOn()) return;
@@ -394,7 +395,7 @@
     var g = q.gap, lines = [];
     var piece = splitFuAround(g.sentence, g.fill) || [g.head, g.fill, g.tail];
     var filled = fu(piece[0]) + "<b class='gapfill'>" + fu(piece[1]) + "</b>" + fu(piece[2]);
-    lines.push({ cls: "main", label: "предложение целиком", html: filled });
+    lines.push({ cls: "main", label: "предложение целиком", html: filled, say: g.sentence });
     if (g.ru) lines.push({ cls: "why", label: "перевод", html: esc(g.ru) });
 
     if (g.kind === "word" && entry && entry.kind === "w") {
@@ -426,7 +427,7 @@
   function buildExplain(q, entry, ok, chosen) {
     var lines = [];
     if (q.gap) return gapExplain(q, entry, ok, chosen);
-    if (q.explain) lines.push({ cls: "main", html: fu(q.explain) });
+    if (q.explain) lines.push({ cls: "main", html: fu(q.explain), say: q.say || "" });
 
     if (!ok && entry) {
       var hint = entryHint(entry);
@@ -435,7 +436,8 @@
       if (entry.kind === "s") {
         // Пазл-предложение: показываем собранное предложение и его перевод.
         var p = entry.data;
-        lines.push({ cls: "right", label: "правильное предложение", html: JLPT.furigana(p.fu || p.t.join("")) });
+        lines.push({ cls: "right", label: "правильное предложение",
+          html: JLPT.furigana(p.fu || p.t.join("")), say: p.fu || p.t.join("") });
         if (p.ru) lines.push({ cls: "why", label: "перевод", html: esc(p.ru) });
         if (p.sw) lines.push({ cls: "why", label: "из слова", html: esc(p.sw) });
       }
@@ -449,14 +451,17 @@
           lines.push({ cls: "right", label: "правильный ответ", html: esc(right) });
         }
         var exText = vocabExampleText(v);
-        if (exText) lines.push({ cls: "example", label: "пример", html: fu(exText) });
+        var exForSay = bestExample(v);
+        if (exText) lines.push({ cls: "example", label: "пример", html: fu(exText),
+          say: exForSay ? (exForSay.fu || exForSay.ja) : "" });
       }
     }
 
     // пример к грамматике — полезен и при верном ответе
     if (entry && entry.kind === "g" && ok) {
       var g = entry.data, ex = (g.ex || [])[0];
-      if (ex) lines.push({ cls: "example", label: "пример", html: fu(ex.fu || ex.ja) + (ex.ru ? " — " + ex.ru : "") });
+      if (ex) lines.push({ cls: "example", label: "пример",
+        html: fu(ex.fu || ex.ja) + (ex.ru ? " — " + ex.ru : ""), say: ex.fu || ex.ja });
     }
 
     // при любой ошибке в вариантах показываем, что именно было выбрано
@@ -471,9 +476,13 @@
   function explainHtml(lines) {
     if (!lines.length) return "";
     return "<div class='explain'>" + lines.map(function (l) {
+      /* У примера своя кнопка озвучки: звучит только по нажатию 🔊, сам пример
+         молчит — иначе ответ в примере подсказывал бы себя заранее. */
       return "<div class='ex-line " + l.cls + "'>" +
         (l.label ? "<span class='ex-label'>" + esc(l.label) + "</span>" : "") +
-        "<span>" + l.html + "</span></div>";
+        "<span>" + l.html + "</span>" +
+        (l.say ? sayBtn(l.say, "inline", "Прослушать пример по-японски") : "") +
+        "</div>";
     }).join("") + "</div>";
   }
 
@@ -632,7 +641,8 @@
           return { text: o.text, html: fu(o.text), correct: o.correct, meaning: optionMeaning(o) };
         }),
         explain: (ex.fu || ex.ja) + " — " + (ex.ru || ""),
-        say: v.reading
+        // кнопка 🔊 озвучивает пример без пропущенного слова; само предложение молчит
+        ask: parts[0] + parts[2], say: v.reading
       };
     }
     return null;
@@ -756,7 +766,8 @@
         question: "Как читается выделенный иероглиф в этом слове?",
         options: opts3.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
         explain: pair.word + " [" + pair.reading + "]" + (pair.ru ? " — " + pair.ru : ""),
-        ask: pair.word, askAuto: true, say: pair.word
+        // чтение иероглифа не звучит само — это и есть ответ; 🔊 остаётся кнопкой
+        ask: pair.word, say: pair.word
       };
     }
     if (mode === "kanji-kanatype") {
@@ -844,7 +855,8 @@
                 "<div class='answer-field' style='font-size:16px'>" + esc(e.ru) + "</div>",
         question: "Какая конструкция здесь использована?",
         options: o3, explain: g.pattern + " — " + g.ru + (g.formationRu ? " · " + g.formationRu : ""),
-        ask: e.fu, askAuto: true, say: e.fu
+        // пример в задании не звучит сам: 🔊 рядом с вопросом озвучивает его по нажатию
+        ask: e.fu, say: e.fu
       };
     }
     if (mode === "gram-blank") {
@@ -901,7 +913,9 @@
                    gloss: endingGloss(o.text), meaning: optionMeaning(o) };
         }),
         explain: (built.ex.fu || built.ex.ja) + " — " + (built.ex.ru || "") + " · " + g.pattern + " " + g.ru,
-        ask: built.ex.fu || built.ex.ja, askAuto: true, say: built.ex.fu || built.ex.ja
+        // 🔊 в задании озвучивает только видимую часть: предложение с ответом сам не звучит,
+        // иначе пропуск подсказывал бы себя голосом. После ответа 🔊 даёт всё предложение.
+        ask: built.head, say: built.ex.fu || built.ex.ja
       };
     }
     return null;
@@ -1359,7 +1373,9 @@
             "<button class='btn' id='check'>Проверить</button>" +
           "</div><div id='fb'></div>"
         );
-        autoSay(q.ask);
+        // «Послушайте и соберите» — звук нужен, это условие задания.
+        // «Соберите по переводу» — японский сам не звучит: есть кнопка 🔊 и «🔊 ещё раз».
+        if (!q.soft) autoSay(q.ask);
 
         var tilesEl = document.getElementById("tiles");
         var slotEl = document.getElementById("slot");
@@ -1427,7 +1443,8 @@
             var good = sequence[i] === text;
             return "<span class='tile small " + (good ? "ok" : "no") + "'>" + esc(text) + "</span>";
           }).join("");
-          var lines = [{ cls: "right", label: "правильное предложение", html: q.expected },
+          var lines = [{ cls: "right", label: "правильное предложение", html: q.expected,
+                         say: q.say || q.expected },
                        { cls: "why", label: "перевод", html: esc(q.translation) }];
           if (q.source) lines.push({ cls: "why", label: "из слова", html: esc(q.source) });
           document.getElementById("fb").innerHTML =
@@ -1593,7 +1610,10 @@
         };
       });
       if (cfg.onFinish) {
-        cfg.onFinish({ asked: done, right: right, wrong: wrong, accuracy: accuracy, seconds: seconds });
+        // planned/reached: дошёл ли заход до конца набора («Путешествие» засчитывает
+        // только полный заход, прерванный «Завершить» не даёт процента).
+        cfg.onFinish({ asked: done, right: right, wrong: wrong, accuracy: accuracy,
+                       seconds: seconds, planned: queue.length, reached: idx });
       }
       mount._flip = null; mount._type = null; mount._answer = null;
     }
