@@ -43,6 +43,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Страница никогда не шире экрана. Именно clip, а не hidden: overflow-x: hidden
+   делает body отдельным «скролящимся» контейнером — из-за этого при свайпе сайт
+   уезжал вправо, а прилипающая шапка начинала уезжать вверх вместе со страницей.
+   clip обрезает лишнее, но скролящегося контейнера не создаёт. */
+html, body { max-width: 100vw; overflow-x: clip; overscroll-behavior-x: contain; }
+
 /* ---------- falling sakura ---------- */
 .petals { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
 .petal {
@@ -96,6 +102,32 @@ nav a {
 }
 nav a:hover { background: #fff; color: var(--ink); box-shadow: var(--shadow); }
 nav a.active { background: var(--ink); color: #fff; }
+
+/* ---------- меню разделов в шапке: раскрывается по кнопке ---------- */
+.menu-wrap { position: relative; margin-left: auto; }
+.menu-btn {
+  width: auto; padding: 0 12px; display: inline-flex; align-items: center; gap: 7px;
+  font-family: var(--ui-font); font-weight: 700; font-size: 13px;
+}
+.menu-btn .caret { font-size: 10px; color: var(--violet); transition: transform .2s; }
+.menu-btn[aria-expanded="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.menu-btn[aria-expanded="true"] .caret { transform: rotate(180deg); color: #fff; }
+.menu-panel {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40;
+  display: grid; gap: 3px; min-width: 268px; max-width: calc(100vw - 24px);
+  padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 22px 46px -22px rgba(24, 20, 60, .45);
+}
+/* скрытый панелью управляет атрибут hidden: без этой строки grid перечёркивает его */
+.menu-panel[hidden] { display: none; }
+.menu-panel a {
+  display: grid; gap: 2px; padding: 9px 12px; border-radius: 11px;
+  text-decoration: none; color: var(--ink); font-weight: 700; font-size: 15px;
+}
+.menu-panel a i { font-style: normal; font-weight: 500; font-size: 12px; color: #74778a; }
+.menu-panel a:hover { background: #f4edff; }
+.menu-panel a.active { background: var(--ink); color: #fff; }
+.menu-panel a.active i { color: rgba(255, 255, 255, .72); }
 .icon-btn {
   border: 1px solid var(--line); background: #fff; color: var(--ink);
   border-radius: 999px; width: 36px; height: 36px; cursor: pointer; font-size: 15px;
@@ -136,13 +168,21 @@ main {
 .section { margin-top: 26px; }
 .section h2 { margin: 0 0 4px; font-size: 22px; font-weight: 800; }
 .section .sub { margin: 0 0 14px; color: #6a6d7c; font-size: 14px; }
-.grid { display: grid; gap: 14px; }
-.grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
-.grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+/* minmax(min(Npx, 100%), 1fr) и min-width: 0 у детей — чтобы колонка никогда не
+   оказывалась шире страницы: из-за min-content длинного японского примера сетка
+   растягивалась на 10–15 px шире экрана, и сайт можно было сдвинуть вправо */
+.grid { display: grid; gap: 14px; min-width: 0; }
+.grid > * { min-width: 0; }
+.grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+.grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 
 .card {
   background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
   padding: 18px; box-shadow: var(--shadow);
+  min-width: 0;
+  /* японские предложения пишутся без пробелов: без переноса внутри строки вся фраза
+     считается одним «словом» и растягивает колонку шире экрана */
+  overflow-wrap: break-word; word-break: break-word;
 }
 .card h3 { margin: 0 0 6px; font-size: 17px; }
 .card p { margin: 0; color: #5d6070; font-size: 14px; }
@@ -280,23 +320,44 @@ main {
 .icon-btn.voice { font-family: var(--jp-font); font-weight: 800; }
 .icon-btn.voice.off { opacity: .4; }
 
-/* ---------- тренажёр: всё по центру экрана ---------- */
+/* ---------- тренажёр: режимы и тесты на первом экране ---------- */
+/* Вкладки идут сразу под шапкой, за ними сетка режимов: чтобы начать тренировку
+   или тест, страницу листать вниз не нужно. */
+.train-top { padding-top: 4px; }
+.train-top > .subtabs { margin-bottom: 10px; }
 .train-hub {
-  display: grid; gap: 14px;
-  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  max-width: 900px; margin: 0 auto;
+  display: grid; gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  max-width: 1000px; margin: 0 auto;
 }
 .mode-card { position: relative; overflow: hidden; }
-.mode-card .emoji { font-size: 30px; }
+.mode-card .emoji { font-size: 26px; }
+.mode-card h3 { font-size: 16px; }
+/* описание режимов свёрнуто в две строки: карточки не разъезжаются по высоте */
+.mode-card p {
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden;
+}
 .mode-card:hover { transform: translateY(-3px); border-color: #d9c8ff; }
 .session {
-  border-radius: 24px; padding: 26px; background: #fff; border: 1px solid var(--line);
+  border-radius: 24px; padding: 14px 26px 26px; background: #fff; border: 1px solid var(--line);
   box-shadow: var(--shadow);
   width: 100%; max-width: 780px; margin: 0 auto;
   display: flex; flex-direction: column; align-items: center;
+  scroll-margin-top: calc(var(--header-h) + 10px);
 }
 .session > * { width: 100%; max-width: 640px; }
-.session .prompt { font-size: 15px; color: #6b6e7d; margin-bottom: 12px; text-align: center; }
+/* тонкая полоса счёта: номер вопроса, счёт и выход — одна строка,
+   чтобы сама карточка начиналась сразу под ней */
+.session-strip {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 10px;
+  font-size: 12px; color: #6b6e7d; margin: 0 0 6px;
+}
+.session-strip .session-count { font-family: var(--ui-font); font-weight: 700; font-size: 13px; color: var(--ink); white-space: nowrap; }
+.session-strip .session-score { font-weight: 700; color: #4b4e5c; white-space: nowrap; }
+.session-strip .session-what { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.session-strip #quit { margin-left: 0; }
+.session .prompt { font-size: 15px; color: #6b6e7d; margin-bottom: 10px; text-align: center; }
 .session .big { font-size: clamp(32px, 7vw, 58px); font-weight: 900; text-align: center; line-height: 1.15; }
 .session .answer-field { font-size: clamp(24px, 5vw, 36px); font-weight: 800; margin-top: 10px; text-align: center; }
 .opts { display: grid; gap: 10px; margin-top: 18px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
@@ -348,6 +409,11 @@ main {
 .ex-line.why { background: #fff6e6; color: #7a5310; }
 .ex-line.why .ex-label { background: #f6e6c4; color: #7a5310; }
 .ex-line.example { font-size: 14px; color: #4b4e5c; }
+/* вставленный ответ в предложении с пропуском — подчёркнут и выделен */
+.ex-line .gapfill { font-weight: 800; color: var(--violet); background: #f1e8ff;
+                    border-radius: 6px; padding: 0 5px; }
+.ex-line.pick { background: #fdecec; color: #7c2430; }
+.ex-line.pick .ex-label { background: #f7d7db; color: #7c2430; }
 .mistake { position: relative; }
 .mistake .keep-front { margin-bottom: 8px; }
 .btn.mini { font-size: 12px; padding: 6px 10px; margin-top: 8px; }
@@ -390,8 +456,48 @@ ruby rt { font-size: .5em; color: #8a7fb0; }
 .tiles-compare { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 /* ---------- свайп карточек пальцем ---------- */
-.flashcard { touch-action: pan-y; transition: transform .18s ease; }
+.flashcard {
+  touch-action: pan-y pinch-zoom;      /* палец листает страницу только вверх-вниз: pan-x нет */
+  overscroll-behavior-x: contain;      /* боковой «резинки» и сдвига страницы нет */
+  transition: transform .18s ease;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+/* hidden — для старых WebView, clip — для новых: длинное предложение и отклонённая
+   свайпом карточка не расширяют экран и не сдвигают сайт вправо */
+.session { overflow-x: hidden; overflow-x: clip; touch-action: pan-y pinch-zoom; }
 .flashcard.dragging { transition: none; cursor: grabbing; box-shadow: 0 22px 44px -20px rgba(24, 20, 60, .55); }
+
+/* ---------- игра начинается на первом экране ----------
+   Пока идёт тренажёр, тест или мини-игра, всё лишнее (режимы, фильтры, карта)
+   скрыто, а игра стоит первым блоком под шапкой: листать вниз не нужно. */
+.play-strip { display: none; }
+section.playing > .play-strip {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 8px;
+  min-height: 30px; margin: 0 0 8px;
+  scroll-margin-top: calc(var(--header-h) + 10px);
+}
+body.playing main { padding-top: 10px; }
+section.playing > .play-strip .pill { font-size: 12px; padding: 5px 10px; white-space: nowrap; }
+section.playing > .play-strip #play-label { max-width: 48%; overflow: hidden; text-overflow: ellipsis; }
+section.playing > .play-strip .play-extra,
+section.playing > .play-strip #play-pct {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 12px; color: #6b6e7d;
+}
+section.playing > .play-strip #back-map,
+section.playing > .play-strip #to-modes { margin-left: 0; font-size: 11px; padding: 6px 9px; white-space: nowrap; }
+section.playing { margin-top: 6px; }
+section.playing > .section { margin-top: 0; }        /* #trainer и #journey-play */
+section.playing > .subtabs,
+section.playing .train-hub,
+section.playing .filters-box,
+section.playing .journey-stats,
+section.playing .journey-wrap,
+section.playing .route-map,
+section.playing .stop-card,
+section.playing .mini-grid { display: none; }
+#journey-after { scroll-margin-top: calc(var(--header-h) + 10px); }
 
 /* ---------- путешествие: карта уровня с остановками ---------- */
 .journey-stats { margin: 14px 0 16px; }
@@ -472,8 +578,9 @@ ruby rt { font-size: .5em; color: #8a7fb0; }
 @media (max-width: 820px) {
   .topbar { gap: 8px; padding: 8px 14px; }
   .logo-text b { font-size: 18px; }
-  nav { gap: 2px; }
-  nav a { padding: 7px 10px; font-size: 13px; }
+  /* на узком экране ссылки в один ряд не помещаются и ползут вбок:
+     разделы остаются только в раскрывающемся меню шапки */
+  nav { display: none; }
   .foot { flex-direction: column; align-items: flex-start; gap: 10px; }
   .voice-panel { right: 10px; width: min(340px, calc(100vw - 20px)); }
   .session { padding: 22px 18px; }
@@ -487,6 +594,12 @@ ruby rt { font-size: .5em; color: #8a7fb0; }
   .logo-mark svg { width: 26px; height: 26px; }
   .logo-text i { display: none; }
   .icon-btn { width: 32px; height: 32px; font-size: 14px; }
+  .menu-btn { width: auto; padding: 0 10px; font-size: 12px; gap: 5px; height: 32px; white-space: nowrap; }
+  /* на телефоне панель прижимаем к краям экрана: иначе она уходит за левый край */
+  .menu-panel {
+    position: fixed; left: 10px; right: 10px; top: calc(var(--header-h) + 4px);
+    min-width: 0; max-width: none; width: auto;
+  }
   main { padding: 16px 12px 48px; }
   .hero { padding: 22px 18px 20px; border-radius: 20px; }
   .hero:after { font-size: 96px; bottom: -34px; }

@@ -50,6 +50,16 @@
     return "<div class='group'><span class='group-label'>" + esc(label) + "</span>" + body + "</div>";
   }
 
+  /* Полоса над игрой: её видно только пока идёт заход (класс .playing в CSS).
+     Нажав «← …» можно вернуться к режимам, не прерывая тренировку. */
+  function playStrip(backId, backLabel) {
+    return "<div class='play-strip' id='play-strip'>" +
+      "<button class='btn ghost mini' id='" + backId + "'>← " + esc(backLabel) + "</button>" +
+      "<span class='pill' id='play-label'></span>" +
+      "<span class='play-extra' id='play-extra'></span>" +
+      "</div>";
+  }
+
   /* Кнопка озвучки: data-say хранит японский текст (фуригану), JLPT.say сам
      подбирает готовую MP3-запись или голос браузера. */
   function sayBtn(text, cls) {
@@ -141,13 +151,13 @@
     var tags = (g.tags || []).map(function (t) {
       return "<span class='badge'>" + esc((tagNames && tagNames[t]) || t) + "</span>";
     }).join(" ");
-    var ex = (g.ex || []).slice(0, 2).map(function (e) {
+    var ex = (g.ex || []).slice(0, 5).map(function (e) {
       return "<div class='example'><div class='ja'>" + ruby(e.fu) + sayBtn(e.fu, "inline") +
         "</div><div class='ru'>" + esc(e.ru) + "</div></div>";
     }).join("");
     return "<article class='card entry'>" +
       "<div class='head'><span class='word'>" + esc(g.pattern) + "</span>" +
-        (g.romaji ? "<span class='romaji'>" + esc(g.romaji) + "</span>" : "") + JLPT.levelBadge(g.level) + "</div>" +
+        JLPT.levelBadge(g.level) + "</div>" +
       "<div class='mean'>" + esc(g.ru) + "</div>" +
       "<div class='pos'>" + tags + "</div>" +
       (g.formationRu ? "<div class='example'><div class='ja'>Образование</div><div class='ru'>" + esc(g.formationRu) + "</div></div>" : "") +
@@ -523,7 +533,7 @@
         "<p class='sub'>" + all.length + " конструкций: образование, значение, темы и примеры с переводом.</p>" +
         subtabs([["", "Все конструкции"], ["N5", "Уровень N5"], ["N4", "Уровень N4"]], gramFilters.level, "l") +
         "<div class='filters'>" +
-          "<input class='input' id='q' placeholder='например: たい, conditional, если бы' value=" + JSON.stringify(gramFilters.q) + ">" +
+          "<input class='input' id='q' placeholder='например: たい, はず, かな' value=" + JSON.stringify(gramFilters.q) + ">" +
           "<button class='btn violet' id='drill'>Тренировать этот набор</button>" +
           "<span class='count' id='count'></span>" +
         "</div>" +
@@ -628,21 +638,27 @@
         labelOf(COUNTS, trainSel.count, "20");
     }
 
+    // Режимы и тесты — сразу под вкладками, на первом экране: листать вниз не нужно.
+    // Настройка и длинное описание убраны в сворачиваемую панель под режимам.
     setHTML(appEl,
-      "<section class='section'><h2>Тренажёр и тесты</h2>" +
-      "<p class='sub'>Выберите материал и режим. В тренировке ответы попадают в интервальную очередь: то, что вы путаете, возвращается чаще. Тест идёт на точность и со звуком ответа. После любого ответа показывается пояснение, а кнопка «↺ Показать, о чём был вопрос» возвращает карточку с иероглифом или словом.</p>" +
+      "<section class='section train-top'>" +
+      playStrip("to-modes", "другие режимы", "#/train") +
       subtabs([["vocab", "Слова"], ["kanji", "Кандзи"], ["grammar", "Грамматика"], ["sentence", "Предложения"]], trainSel.scope, "s") +
       subtabs([["all", "все режимы"], ["drill", "тренировка"], ["test", "тесты"]], trainSel.kind, "k") +
+      (trainSel.keys ? "<div class='notice'>Тренировка из выбранного вами набора (" + trainSel.keys.length + "). <a href='#/train'>сбросить</a></div>" : "") +
+      "<div class='train-hub' id='modes'></div>" +
       filterPanel("Настройка тренировки",
         labelOf(LEVELS, trainSel.level, "N5 + N4") + " · " +
         labelOf(FOCUSES, trainSel.focus, "смешанные") + " · " +
         labelOf(COUNTS, trainSel.count, "20"),
         group("уровень", chips("l", LEVELS, trainSel.level)) +
         group("какие карточки", chips("f", FOCUSES, trainSel.focus)) +
-        group("вопросов за заход", chips("c", COUNTS, trainSel.count)),
+        group("вопросов за заход", chips("c", COUNTS, trainSel.count)) +
+        group("как это работает",
+          "<p class='hint'>В тренировке ответы попадают в интервальную очередь: то, что вы путаете, " +
+          "возвращается чаще. Тест идёт на точность и со звуком ответа. После любого ответа показывается " +
+          "пояснение, а кнопка «↺ Показать, о чём был вопрос» возвращает карточку с иероглифом или словом.</p>"),
         false) +
-      (trainSel.keys ? "<div class='notice'>Тренировка из выбранного вами набора (" + trainSel.keys.length + "). <a href='#/train'>сбросить</a></div>" : "") +
-      "<div class='train-hub section' id='modes'></div>" +
       "<div id='trainer' class='section'></div></section>");
 
     var modesEl = document.getElementById("modes");
@@ -662,6 +678,13 @@
       });
     }
     drawModes();
+
+    var backToModes = document.getElementById("to-modes");
+    if (backToModes) {
+      backToModes.onclick = function () {
+        JLPT.endPlay(document.querySelector(".train-top"), document.getElementById("modes"));
+      };
+    }
 
     Array.prototype.forEach.call(document.querySelectorAll("[data-s]"), function (b) {
       b.onclick = function () {
@@ -708,6 +731,14 @@
       trainSel.mode = modeId;
       var meta = modeMeta(modeId);
       var mount = document.getElementById("trainer");
+      // игра — первым блоком под шапкой: режимы и настройки на время захода скрыты
+      JLPT.startPlay(mount, "play-strip", "play-label",
+        (meta.emoji ? meta.emoji + " " : "") + (meta.title || modeId));
+      var extra = document.getElementById("play-extra");
+      if (extra) {
+        extra.textContent = scopeLabel + " · " + (trainSel.level || "N5 + N4") + " · " + trainSel.count +
+          " вопросов" + (meta.test ? " · тест на точность" : "");
+      }
       mount.innerHTML = "<div class='empty'>Подбираю карточки…</div>";
       JLPT.hints().then(function () {
       JLPT.pool(trainSel.scope, trainSel.level).then(function (pool) {
@@ -730,7 +761,6 @@
           start: function (m) { JLPT.train(cfg, m); }
         };
         JLPT.train(cfg, mount);
-        mount.scrollIntoView({ behavior: "smooth", block: "start" });
       });
       });
     }
@@ -789,12 +819,47 @@
     return { path: parts.map(function (p) { return decodeURIComponent(p); }), query: query };
   }
 
+  /* Меню разделов в шапке: кнопка «Разделы» раскрывает список, выбор раздела его
+     закрывает. На телефоне это единственный путь к разделам — семь ссылок в один
+     ряд не влезают и начинали ползти вбок при свайпе. */
+  var menuBtn = document.getElementById("menu-btn");
+  var menuPanel = document.getElementById("menu-panel");
+  function openMenu() {
+    if (!menuPanel || !menuBtn) return;
+    menuPanel.hidden = false;
+    menuBtn.setAttribute("aria-expanded", "true");
+  }
+  function closeMenu() {
+    if (!menuPanel || !menuBtn) return;
+    menuPanel.hidden = true;
+    menuBtn.setAttribute("aria-expanded", "false");
+  }
+  if (menuBtn && menuPanel) {
+    menuBtn.onclick = function (e) {
+      e.stopPropagation();
+      if (menuPanel.hidden) openMenu(); else closeMenu();
+    };
+    Array.prototype.forEach.call(menuPanel.querySelectorAll("a"), function (a) {
+      a.onclick = function () { closeMenu(); };
+    });
+    document.addEventListener("click", function (e) {
+      if (menuPanel.hidden) return;
+      if (menuPanel.contains(e.target) || menuBtn.contains(e.target)) return;
+      closeMenu();
+    });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
+  }
+
   function route() {
     var r = parseHash();
     var top = r.path[0] || "home";
-    Array.prototype.forEach.call(document.querySelectorAll("#nav a"), function (a) {
-      a.classList.toggle("active", a.getAttribute("href") === "#/" + (top === "home" ? "" : top));
+    var href = "#/" + (top === "home" ? "" : top);
+    Array.prototype.forEach.call(document.querySelectorAll("#nav a, #menu-panel a"), function (a) {
+      a.classList.toggle("active", a.getAttribute("href") === href);
     });
+    closeMenu();
+    // при переходе между разделами «игровое» уплотнение страницы снимается
+    if (document.body && document.body.classList) document.body.classList.remove("playing");
     if (top === "words") return pageWords(r.query);
     if (top === "kanji") return r.path[1] ? pageKanjiChar(r.path[1]) : pageKanji();
     if (top === "grammar") return pageGrammar();

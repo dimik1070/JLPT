@@ -54,6 +54,78 @@
     JLPT.say(text);
   }
 
+  /* Карточка вопроса всегда в поле зрения: поднимаем её вплотную под шапку, если
+     страница прокручена (обычно после длинного пояснения к прошлому ответу).
+     В автотестах нет ни окна, ни шапки — там функция просто ничего не делает. */
+  function stickToTop(el) {
+    if (typeof window === "undefined" || typeof window.scrollTo !== "function") return;
+    if (!el || typeof el.getBoundingClientRect !== "function") return;
+    /* Над карточкой стоит тонкая полоса игры (название + кнопка назад):
+       выравниваем по ней, иначе она прячется под прилипающей шапкой. */
+    var anchor = el, prev = el.previousElementSibling;
+    while (prev && prev.classList && prev.classList.contains("play-strip")) {
+      anchor = prev;
+      prev = prev.previousElementSibling;
+    }
+    var head = document.querySelector(".topbar");
+    var headH = head && head.offsetHeight ? head.offsetHeight : 0;
+    var gap = anchor.getBoundingClientRect().top - headH;
+    if (gap > -6 && gap < 56) return;                 // карточка уже наверху
+    var y = (window.pageYOffset || 0) + gap - 8;
+    // x принудительно 0: боковой сдвиг страницы после свайпа сбрасывается здесь же
+    window.scrollTo(0, Math.max(0, y));
+  }
+  /* горизонтальная «резинка» WebView: палец тянет карточку, страница уезжает вправо */
+  function lockHorizontalScroll() {
+    if (typeof window === "undefined" || typeof window.scrollTo !== "function") return;
+    if ((window.pageXOffset || 0) !== 0) window.scrollTo(0, window.pageYOffset || 0);
+  }
+
+  /* Ставит элемент первым внутри родителя: браузер делает это через insertBefore,
+     мини-DOM автотестов — сдвигом в массиве children. */
+  function moveFront(node) {
+    var parent = node && node.parentNode;
+    if (!parent) return;
+    if (typeof parent.insertBefore === "function") {
+      var first = parent.firstElementChild || parent.firstChild;
+      if (first && first !== node) parent.insertBefore(node, first);
+      return;
+    }
+    var kids = parent.children || [];
+    var i = kids.indexOf(node);
+    if (i > 0) { kids.splice(i, 1); kids.unshift(node); }
+  }
+
+  /* Начало захода: игра переезжает в самое начало страницы (сразу под шапку),
+     а режимы, фильтры и карта опускаются вниз — их скрывает класс .playing.
+     Полоса stripId остаётся над карточкой: на ней название игры и возврат назад. */
+  JLPT.startPlay = function (mount, stripId, labelId, label) {
+    var parent = mount && mount.parentNode;
+    if (!parent) return mount;
+    if (parent.classList) parent.classList.add("playing");
+    if (document.body && document.body.classList) document.body.classList.add("playing");
+    var strip = document.getElementById(stripId);
+    if (strip) {
+      var labelEl = document.getElementById(labelId);
+      if (labelEl) labelEl.textContent = label;
+      moveFront(mount);
+      moveFront(strip);
+    } else {
+      moveFront(mount);
+    }
+    return mount;
+  };
+  JLPT.moveFront = moveFront;
+  JLPT.stickToTop = stickToTop;
+  /* Возврат к режимам/карте: играть можно дальше, просто список снова виден. */
+  JLPT.endPlay = function (sectionEl, anchorEl) {
+    if (sectionEl && sectionEl.classList) sectionEl.classList.remove("playing");
+    if (document.body && document.body.classList) document.body.classList.remove("playing");
+    if (anchorEl && typeof anchorEl.scrollIntoView === "function") {
+      anchorEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   /* ------------------------------------------------------ pools ---------- */
   function poolFrom(list, kind) {
     return list.map(function (item) {
@@ -90,7 +162,7 @@
   /* -------------------------------------------------- distractors ------- */
   function pickOptions(correctText, pool, exclude, labeler, limit) {
     var seen = {}; seen[correctText] = true;
-    var opts = [{ text: correctText, correct: true }];
+    var opts = [{ text: correctText, correct: true, entry: exclude }];
     var shuffled = JLPT.shuffle(pool);
     for (var i = 0; i < shuffled.length && opts.length < (limit || 4); i++) {
       var entry = shuffled[i];
@@ -99,7 +171,7 @@
       if (!label || seen[label]) continue;
       if (sameAnswer(correctText, label)) continue;
       seen[label] = true;
-      opts.push({ text: label, correct: false });
+      opts.push({ text: label, correct: false, entry: entry });
     }
     return JLPT.shuffle(opts);
   }
@@ -125,12 +197,12 @@
     }));
     if (near.length >= (limit || 4) - 1) {
       var seen2 = {}; seen2[correctText] = true;
-      var out = [{ text: correctText, correct: true }];
+      var out = [{ text: correctText, correct: true, entry: entry }];
       for (var i = 0; i < near.length && out.length < (limit || 4); i++) {
         var lab = labeler(near[i]);
         if (!lab || seen2[lab]) continue;
         seen2[lab] = true;
-        out.push({ text: lab, correct: false });
+        out.push({ text: lab, correct: false, entry: near[i] });
       }
       if (out.length >= 3) return JLPT.shuffle(out);
     }
@@ -236,13 +308,124 @@
   function vocabExampleText(v) {
     var ex = bestExample(v);
     if (!ex) return "";
-    return fu(ex.fu || ex.ja) + (ex.ru ? " — " + ex.ru : "");
+    return (ex.fu || ex.ja) + (ex.ru ? " — " + ex.ru : "");
+  }
+
+  /* ------------------------------------- пояснения к пропускам ---------- */
+  // Первое значение из списка переводов — коротко, чтобы влезло в одну строку.
+  function shortMeaning(ru, limit) {
+    var s = String(ru || "").replace(/\s+/g, " ").trim();
+    var cut = s.split(/[;・]/)[0].trim();
+    var max = limit || 70;
+    return cut.length > max ? cut.slice(0, max - 1) + "…" : cut;
+  }
+  // Что означает вариант ответа: нужно, чтобы после ошибки было видно, что именно
+  // перепутали («厚い — толстый» вместо «多い — много(о)»).
+  function optionMeaning(o) {
+    if (!o || !o.entry) return "";
+    var e = o.entry;
+    if (e.kind === "w") {
+      var v = e.data;
+      var ru = shortMeaning(v.ru);
+      if (!ru) return "";
+      return (v.reading && v.reading !== v.word ? v.reading + " — " : "") + ru;
+    }
+    if (e.kind === "g") {
+      var g = e.data;
+      var gr = shortMeaning(g.ru, 50);
+      if (!gr) return "";
+      return gr + (g.pattern ? " (" + shortMeaning(g.pattern, 30) + ")" : "");
+    }
+    if (e.kind === "k") return shortMeaning(e.data.ru, 50);
+    return "";
+  }
+  // Разрез строки с руби {кан|чтение} по слову из «плоского» текста: возвращает
+  // [до, слово, после] в исходной разметке, чтобы подсветить вставку вместе с руби.
+  function splitFuAround(src, word) {
+    var s = String(src || "");
+    var w = String(word || "");
+    if (!s || !w) return null;
+    var plain = "";
+    var owner = [];
+    var i = 0;
+    while (i < s.length) {
+      if (s.charAt(i) === "{") {
+        var close = s.indexOf("}", i);
+        if (close < 0) { plain += s.charAt(i); owner.push(i); i++; continue; }
+        var inner = s.slice(i + 1, close);
+        var bar = inner.indexOf("|");
+        var kanji = bar >= 0 ? inner.slice(0, bar) : inner;
+        var kana = bar >= 0 ? inner.slice(bar + 1) : "";
+        var shown = kanji || kana;
+        for (var k = 0; k < shown.length; k++) { plain += shown.charAt(k); owner.push(i + 1 + k); }
+        i = close + 1;
+        continue;
+      }
+      plain += s.charAt(i); owner.push(i); i++;
+    }
+    var at = plain.indexOf(w);
+    if (at < 0 || occurrences(plain, w) !== 1) return null;
+    var from = owner[at];
+    var to = owner[at + w.length - 1] + 1;
+    // Если край слова попал внутрь группы {кан|чтение} или слово захватило сразу
+    // несколько групп («お{金|かね}»), разрез расширяем до целых групп: иначе в
+    // куске остаётся висячая скобка и руби рассыпается прямо на экране.
+    var guard = 0;
+    while (guard++ < 8) {
+      var changed = false;
+      for (var j = 0; j < s.length; j++) {
+        if (s.charAt(j) !== "{") continue;
+        var cl = s.indexOf("}", j);
+        if (cl < 0) break;
+        if (j < to && cl >= from) {          // группа пересекается с разрезом
+          if (j < from) { from = j; changed = true; }
+          if (cl + 1 > to) { to = cl + 1; changed = true; }
+        }
+        j = cl;
+      }
+      if (!changed) break;
+    }
+    return [s.slice(0, from), s.slice(from, to), s.slice(to)];
+  }
+
+  // Пояснение к заданию с пропуском: предложение целиком со вставленным ответом,
+  // перевод, значение пропущенного куска и — если ошиблись — что именно выбрали.
+  function gapExplain(q, entry, ok, chosen) {
+    var g = q.gap, lines = [];
+    var piece = splitFuAround(g.sentence, g.fill) || [g.head, g.fill, g.tail];
+    var filled = fu(piece[0]) + "<b class='gapfill'>" + fu(piece[1]) + "</b>" + fu(piece[2]);
+    lines.push({ cls: "main", label: "предложение целиком", html: filled });
+    if (g.ru) lines.push({ cls: "why", label: "перевод", html: esc(g.ru) });
+
+    if (g.kind === "word" && entry && entry.kind === "w") {
+      var v = entry.data;
+      var reading = v.reading && v.reading !== v.word ? " · " + fu(v.reading) : "";
+      lines.push({ cls: "right", label: "пропущенное слово",
+        html: fu(v.word) + reading + " — " + esc(shortMeaning(v.ru)) });
+    }
+    if (g.kind === "gram" && entry && entry.kind === "g") {
+      var gr = entry.data;
+      lines.push({ cls: "right", label: "что пропущено",
+        html: fu(g.fill) + " — " + esc(g.gloss || shortMeaning(gr.ru, 90)) });
+      var how = [];
+      if (gr.pattern) how.push("конструкция: " + gr.pattern + " — " + shortMeaning(gr.ru, 60));
+      if (gr.formationRu) how.push("как образуется: " + gr.formationRu);
+      if (gr.notes) how.push(gr.notes);
+      if (how.length) lines.push({ cls: "why", label: "почему так", html: esc(how.join(" · ")) });
+    }
+    if (!ok && chosen && chosen.text) {
+      var why = chosen.gloss || chosen.meaning || "";
+      var what = fu(chosen.text) + (why ? " — " + esc(why) : "");
+      lines.push({ cls: "pick", label: "вы выбрали", html: what });
+    }
+    return lines;
   }
 
   // Пояснение после ответа: что не так и как это запомнить. Собирается из того, что
   // уже есть в базе: перевод, чтение, подсказка по слову и пример в предложении.
-  function buildExplain(q, entry, ok) {
+  function buildExplain(q, entry, ok, chosen) {
     var lines = [];
+    if (q.gap) return gapExplain(q, entry, ok, chosen);
     if (q.explain) lines.push({ cls: "main", html: fu(q.explain) });
 
     if (!ok && entry) {
@@ -274,6 +457,13 @@
     if (entry && entry.kind === "g" && ok) {
       var g = entry.data, ex = (g.ex || [])[0];
       if (ex) lines.push({ cls: "example", label: "пример", html: fu(ex.fu || ex.ja) + (ex.ru ? " — " + ex.ru : "") });
+    }
+
+    // при любой ошибке в вариантах показываем, что именно было выбрано
+    if (!ok && chosen && chosen.text && q.type === "choice") {
+      var picked = chosen.gloss || chosen.meaning || "";
+      lines.push({ cls: "pick", label: "вы выбрали",
+        html: fu(chosen.text) + (picked ? " — " + esc(picked) : "") });
     }
     return lines;
   }
@@ -333,7 +523,7 @@
     }
     var g = e.data;
     return "<div class='big'>" + esc(g.pattern) + "</div>" +
-           (g.romaji ? "<div class='answer-field'>" + esc(g.romaji) + "</div>" : "");
+           "<div class='prompt-sub'>как это переводится?</div>";
   }
 
   /* -------------------------------------------------- questions --------- */
@@ -358,7 +548,7 @@
         prompt: "<div class='big'>" + fu(v.word) + "</div>" +
                 "<div class='answer-field'>" + (v.reading !== v.word ? fu(v.reading) : esc(v.romaji)) + "</div>",
         question: "Что означает это слово?",
-        options: opts, explain: v.ru + " · " + (v.ex[0] ? fu(v.ex[0].ja) + " — " + v.ex[0].ru : ""),
+        options: opts, explain: v.ru + " · " + (v.ex[0] ? (v.ex[0].fu || v.ex[0].ja) + " — " + v.ex[0].ru : ""),
         ask: v.reading, askAuto: true, say: v.reading
       };
     }
@@ -386,7 +576,7 @@
           return JLPT.normRomaji(i) === acceptRo && acceptRo.length > 0;
         },
         expected: fu(v.reading) + " · " + esc(v.romaji),
-        explain: (v.ex[0] ? fu(v.ex[0].ja) + " — " + v.ex[0].ru : ""),
+        explain: (v.ex[0] ? (v.ex[0].fu || v.ex[0].ja) + " — " + v.ex[0].ru : ""),
         say: v.reading
       };
     }
@@ -432,12 +622,16 @@
       var o4 = similarOptions(v.word, entry, pool, function (e) { return e.data.word; });
       return {
         type: "choice", key: entry.key,
+        gap: { kind: "word", head: parts[0], tail: parts[2], fill: v.word,
+               sentence: ex.fu || ex.ja, ru: ex.ru || "" },
         prompt: "<div class='big' style='font-size:26px'>" + fu(parts[0]) +
                 "<span class='blank'>＿＿＿</span>" + fu(parts[2]) + "</div>" +
                 "<div class='answer-field' style='font-size:16px'>" + esc(ex.ru || "") + "</div>",
         question: "Какое слово пропущено?",
-        options: o4.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
-        explain: fu((ex.fu || ex.ja)) + " — " + (ex.ru || ""),
+        options: o4.map(function (o) {
+          return { text: o.text, html: fu(o.text), correct: o.correct, meaning: optionMeaning(o) };
+        }),
+        explain: (ex.fu || ex.ja) + " — " + (ex.ru || ""),
         say: v.reading
       };
     }
@@ -471,9 +665,15 @@
     if (mode === "kanji-reading") {
       var lists = (k.on || []).concat(k.kun || []);
       var correct = lists.length ? lists[Math.floor(Math.random() * lists.length)].replace(/[‧．.]/g, "") : (k.on[0] || "");
+      // дистракторы берём так, чтобы они НЕ были чтениями этого иероглифа:
+      // иначе «верных» вариантов становилось три и вопрос терял смысл
       var opts = pickOptions(correct, pool, entry, function (e) {
         var d = e.data, l = (d.on || []).concat(d.kun || []);
-        return l.length ? l[Math.floor(Math.random() * l.length)].replace(/[‧．.]/g, "") : "";
+        for (var i = 0; i < l.length; i++) {
+          var cand = String(l[i]).replace(/[‧．.]/g, "");
+          if (cand && !validReading(k, cand)) return cand;
+        }
+        return "";
       });
       opts.forEach(function (o) { o.correct = validReading(k, o.text); });
       if (!opts.some(function (o) { return o.correct; })) opts[0] = { text: correct, correct: true };
@@ -604,7 +804,7 @@
       return {
         type: "flash", key: entry.key,
         front: "<div class='big'>" + esc(g.pattern) + "</div>" +
-               "<div class='answer-field'>" + esc(g.romaji || "") + "</div>",
+               "<div class='prompt-sub'>что выражает эта конструкция?</div>",
         back: "<div class='answer-field'>" + esc(g.ru) + "</div>" +
               "<div class='kanji-meta'><span>" + esc(g.formationRu || "") + "</span></div>" +
               (ex ? "<div class='example'><div class='ja'>" + fu(ex.fu) + "</div><div class='ru'>" + esc(ex.ru) + "</div></div>" : ""),
@@ -617,7 +817,7 @@
       return {
         type: "choice", key: entry.key,
         prompt: "<div class='big' style='font-size:40px'>" + esc(g.pattern) + "</div>" +
-                (g.romaji ? "<div class='answer-field'>" + esc(g.romaji) + "</div>" : ""),
+                "<div class='prompt-sub'>выберите, что она значит</div>",
         question: "Что выражает эта конструкция?",
         options: opts, explain: g.pattern + " — " + g.ru + (g.formationRu ? " · " + g.formationRu : ""),
         say: ex ? ex.fu : ""
@@ -650,71 +850,156 @@
     if (mode === "gram-blank") {
       var exs = (g.ex || []).filter(function (x) { return x && plainText(x.fu || x.ja).length > 4; });
       if (!exs.length) return grammarQuestion("gram-meaning", entry, pool);
-      // пропуск — хвост предложения: частица или окончание, которое даёт эта конструкция
+      // пропуск — кусок в конце предложения: частица или окончание, которое даёт эта конструкция
+      var pieces = patternPieces(g);
       var shuffledEx = JLPT.shuffle(exs);
-      var built = null;
-      for (var i = 0; i < shuffledEx.length && !built; i++) {
+      var built = null, loose = null;
+      for (var i = 0; i < shuffledEx.length; i++) {
         var ex = shuffledEx[i];
-        var cut = findBlankCut(plainText(ex.fu || ex.ja));
+        var cut = findBlankCut(plainText(ex.fu || ex.ja), pieces);
         if (!cut) continue;
-        built = { ex: ex, head: cut.head, tail: cut.tail };
+        if (cut.byPiece) { built = { ex: ex, head: cut.head, tail: cut.tail, byPiece: true }; break; }
+        if (!loose) loose = { ex: ex, head: cut.head, tail: cut.tail, byPiece: false };
       }
+      // сначала примеры, где пропуск — кусок самой конструкции; если таких нет — любой
+      // знакомый хвост (окончание или частица), и объясняем именно его значение
+      if (!built) built = loose;
       if (!built) return grammarQuestion("gram-meaning", entry, pool);
+      var gloss = endingGloss(built.tail) || shortMeaning(g.ru, 90);
 
       var correct = built.tail;
       var seen4 = {}; seen4[correct] = true;
-      var opts = [{ text: correct, correct: true }];
-      // дистракторы — хвосты из примеров ДРУГИХ конструкций того же уровня
+      var opts = [{ text: correct, correct: true, entry: entry }];
+      // дистракторы — такие же хвосты из примеров ДРУГИХ конструкций того же уровня
       var candidates = [];
       pool.forEach(function (x) {
         if (x === entry) return;
         (x.data.ex || []).forEach(function (o) {
-          var c = findBlankCut(plainText(o.fu || o.ja));
+          var c = findBlankCut(plainText(o.fu || o.ja), patternPieces(x.data));
           if (!c) return;
-          candidates.push(c.tail);
+          candidates.push({ text: c.tail, entry: x });
         });
       });
-      candidates = JLPT.shuffle(candidates.filter(function (t) { return !seen4[t]; }));
+      candidates = JLPT.shuffle(candidates.filter(function (t) { return !seen4[t.text]; }));
       for (var j = 0; j < candidates.length && opts.length < 4; j++) {
-        if (seen4[candidates[j]]) continue;
-        seen4[candidates[j]] = true;
-        opts.push({ text: candidates[j], correct: false });
+        if (seen4[candidates[j].text]) continue;
+        seen4[candidates[j].text] = true;
+        opts.push(candidates[j]);
       }
       if (opts.length < 3) return grammarQuestion("gram-meaning", entry, pool);
       opts = JLPT.shuffle(opts);
       return {
         type: "choice", key: entry.key,
+        gap: { kind: "gram", head: built.head, tail: "", fill: built.tail, gloss: gloss,
+               sentence: built.ex.fu || built.ex.ja, ru: built.ex.ru || "" },
         prompt: "<div class='big' style='font-size:26px'>" + fu(built.head) + "<span class='blank'>＿＿＿</span></div>" +
-                "<div class='answer-field' style='font-size:16px'>" + esc(built.ex.ru || "") + "</div>",
-        question: "Что пропущено в конце предложения? (" + esc(g.pattern) + ")",
-        options: opts.map(function (o) { return { text: o.text, html: fu(o.text), correct: o.correct }; }),
-        explain: fu(built.ex.fu || built.ex.ja) + " — " + (built.ex.ru || "") + " · " + g.pattern + " " + g.ru,
+                "<div class='answer-field' style='font-size:16px'>" + esc(built.ex.ru || "") + "</div>" +
+                "<div class='prompt-sub'>" + esc(g.pattern) + " — " + shortMeaning(g.ru, 80) + "</div>",
+        question: "Что пропущено в конце предложения?",
+        options: opts.map(function (o) {
+          return { text: o.text, html: fu(o.text), correct: o.correct,
+                   gloss: endingGloss(o.text), meaning: optionMeaning(o) };
+        }),
+        explain: (built.ex.fu || built.ex.ja) + " — " + (built.ex.ru || "") + " · " + g.pattern + " " + g.ru,
         ask: built.ex.fu || built.ex.ja, askAuto: true, say: built.ex.fu || built.ex.ja
       };
     }
     return null;
   }
 
-  // Разрез предложения для задания с пропуском: head + tail, где tail — хвостовая
-  // частица/окончание (то, что даёт сама конструкция). Хвост снимается посимвольно,
-  // потому что в японском слова не разделяются пробелами.
-  function findBlankCut(text) {
-    var t = String(text || "").replace(/[「」『』（）()]/g, "").trim();
-    if (!t) return null;
-    var chars = Array.prototype.slice.call(t);
-    for (var len = 1; len <= Math.min(8, chars.length - 1); len++) {
-      var tail = chars.slice(chars.length - len).join("");
-      var head = chars.slice(0, chars.length - len).join("");
-      if (!head) continue;
-      if (isKanaTail(tail)) return { head: head, tail: tail };
+  // Разрез предложения для задания с пропуском: head + tail, где tail — частица или
+  // окончание, которое даёт сама конструкция. Сначала пробуем куски самой конструкции
+  // (они и есть ответ), потом — обычный хвостовой ряд каны.
+  var GAP_ENDINGS = [
+    "ではありません", "じゃない", "ではない", "ました", "ません", "ます", "です", "でした", "でしょう",
+    "ましょう", "ている", "ていた", "てある", "てくる", "ていく", "たい", "たり", "ても", "てもいい",
+    "なければ", "なければなりません", "なければならない", "ことができる", "できる", "そう", "らしい",
+    "みたい", "はず", "べき", "つもり", "ながら", "つつ", "たら", "ば", "こと", "もの", "ところ",
+    "とき", "ため", "ほど", "より", "から", "まで", "で", "に", "を", "が", "は", "の", "へ", "と",
+    "も", "や", "か", "ね", "よ", "な", "だ", "い", "る", "ている", "ある", "いる", "する", "なる",
+    "ください", "下さい", "てください", "ませんか", "ましょうか", "てしまう", "ておく", "てみる",
+    "ばよかった", "てほしい", "てきた", "ことか", "ことに", "ものに", "ように", "うちに", "うちに"
+  ];
+  // Куски, из которых состоит конструкция: частицы и окончания из паттерна и описания
+  // образования («существительное + の方が + существительное + より» → 「の方が」「より」).
+  function patternPieces(g) {
+    var text = [g && g.pattern, g && g.formationRu].join(" ");
+    var found = String(text).match(/[぀-ヿㇰ-ㇿ]{1,8}/g) || [];
+    var out = [];
+    GAP_ENDINGS.forEach(function (e) { if (String(text).indexOf(e) >= 0) out.push(e); });
+    found.forEach(function (p) { if (out.indexOf(p) < 0) out.push(p); });
+    out.sort(function (a, b) { return b.length - a.length; });
+    return out;
+  }
+  // Что значит окончание или частица само по себе — нужно, чтобы в пояснении не
+  // приходилось объяснять пропуск смыслом всей конструкции.
+  var ENDING_GLOSS = {
+    "ではありません": "это не … (вежливое отрицание)", "じゃない": "это не … (разговорно)",
+    "ではない": "это не … (отрицание связки)", "なければなりません": "нужно, надо сделать",
+    "なければならない": "нужно, надо сделать", "ことができました": "сумел, смог",
+    "ことができます": "умею, могу", "ませんでした": "не делал (вежливое прошедшее)",
+    "ました": "вежливое прошедшее (делал)", "ません": "вежливое отрицание (не дела)",
+    "でしょう": "наверное, будет", "ましょうか": "мне сделать? давай сделаем?", "ませんか": "не …? (вежливый вопрос)",
+    "ましょう": "давайте сделаем", "ている": "делает сейчас, состояние",
+    "ていた": "делал прежде (описание)", "てある": "сделано и остаётся", "てくる": "начинается, приближается",
+    "ていく": "продолжается впредь", "たい": "хочу сделать", "たり": "иногда делал (перечисление)",
+    "てもいい": "можно сделать", "ても": "даже если", "なければ": "если не", "できる": "мочь, уметь",
+    "そう": "выглядит так, будто", "らしい": "по слухам, похоже", "みたい": "похоже на",
+    "はず": "должно быть", "べき": "следует", "つもり": "намерен", "ながら": "и одновременно",
+    "つつ": "и одновременно", "たら": "если (после того как)", "ば": "если",
+    "こと": "то, что … (глагол как существительное)", "もの": "то, что … (рассуждение)",
+    "ところ": "момент, положение", "とき": "когда", "ため": "ради, из-за", "ほど": "в такой степени, что",
+    "より": "чем (сравнение)", "から": "из, с, потому что", "まで": "до", "で": "в, на, чем (средство)",
+    "に": "в, на, к (место, цель)", "を": "винительная частица (что делаю)", "が": "кто, что (подлежащее)",
+    "は": "тема предложения", "の": "принадлежность, переход в существительное", "へ": "направление (в, к)",
+    "と": "и, вместе с, что", "も": "тоже", "や": "и (неполный перечень)", "か": "вопросительная частица",
+    "ね": "уточнение, согласие", "よ": "подчёркивание, совет", "な": "связка слова на -な",
+    "だ": "связка «есть» (простая)", "です": "вежливая связка «есть»", "でした": "было (вежливое прошедшее)",
+    "いる": "находится, есть (живое)", "ある": "есть, существует (неживое)", "する": "делать",
+    "なる": "становиться", "ない": "не делаю (отрицание)", "します": "делаю (вежливо)",
+    "した": "прошедшее время (сделал)", "い": "окончание прилагательного на -い", "る": "окончание глагола",
+    "たいです": "хочется", "ほしい": "хочется (чего-то)",
+    "ください": "пожалуйста, сделайте", "下さい": "пожалуйста, сделайте", "てください": "пожалуйста, сделайте",
+    "てしまう": "случайно сделал, осталось (завершённое действие)", "ておく": "сделать заранее",
+    "てみる": "попробовать сделать", "ばよかった": " следовало бы", "てほしい": "хочу, чтобы сделал",
+    "てきた": "делал до сих пор, приближается", "ことか": "восклицание (сколько же!)",
+    "ことに": "решил, решил так", "ものに": "сделать так, чтобы", "ように": "как, чтобы", "うちに": "пока, в течение"
+  };
+  function endingGloss(text) {
+    var t = String(text || "");
+    if (ENDING_GLOSS[t]) return ENDING_GLOSS[t];
+    var keys = Object.keys(ENDING_GLOSS).filter(function (k) { return t.length >= k.length && t.slice(t.length - k.length) === k; });
+    keys.sort(function (a, b) { return b.length - a.length; });
+    return keys.length ? ENDING_GLOSS[keys[0]] : "";
+  }
+  function findBlankCut(text, pieces) {
+    var t = String(text || "")
+      .replace(/[「」『』（）()〈〉《》]/g, "")
+      .replace(/[。！？…、,．；；:：・\s]+$/, "")
+      .trim();
+    if (t.length < 4) return null;
+    var list = (pieces || []).filter(function (p) { return p && p.length <= t.length - 2; });
+    for (var i = 0; i < list.length; i++) {
+      var piece = list[i];
+      if (t.slice(t.length - piece.length) !== piece) continue;      // нужен кусок в самом конце
+      if (occurrences(t, piece) !== 1) continue;                     // и он должен быть единственным
+      var head = t.slice(0, t.length - piece.length);
+      if (head.length < 2) continue;
+      return { head: head, tail: piece, byPiece: true };
+    }
+    // Куска конструкции в конце нет — берём самое длинное знакомое окончание или
+    // частицу, чтобы пропуск не резал слово посередине.
+    var keys = Object.keys(ENDING_GLOSS).filter(function (k) {
+      return k.length <= t.length - 2 && t.slice(t.length - k.length) === k;
+    });
+    keys.sort(function (a, b) { return b.length - a.length; });
+    for (var n = 0; n < keys.length; n++) {
+      var tail2 = keys[n];
+      var rest2 = t.slice(0, t.length - tail2.length);
+      if (rest2.length < 2 || occurrences(t, tail2) !== 1) continue;
+      return { head: rest2, tail: tail2, byPiece: false };
     }
     return null;
-  }
-  // Хвост должен быть грамматическим: вся кана и без финального тянущего знака ー.
-  function isKanaTail(tail) {
-    if (!/^[぀-ヿㇰ-ㇿ]+$/.test(tail)) return false;
-    if (/[ー]$/.test(tail)) return false;
-    return true;
   }
 
   var hintsPos = null;   // русские названия тем грамматики (заполняется перед сессией)
@@ -854,27 +1139,27 @@
       if (el) el.textContent = clockText();
     }
 
+    /* Полоса над карточкой — одна строка: номер вопроса, счёт и выход. Режим,
+       набор и уровень показаны выше (на полосе игры), здесь они только мешали. */
     function renderShell(body) {
       var done = right + wrong;
       var total = queue.length;
       mount.innerHTML =
         "<div class='session'>" +
-          "<div class='row' style='justify-content:space-between;margin-bottom:12px'>" +
-            "<div class='session-stats'>" +
-              "<span class='pill'>" + esc(mode ? mode.title : cfg.mode) + " · " + esc(cfg.scopeLabel) + " · " + esc(levelText) + "</span>" +
-              (isTest ? "<span class='pill mode-kind test'>тест на точность</span>" : "") +
-              "<span class='pill'>" + (done + 1) + " / " + total + "</span>" +
-              "<span class='pill'>верных " + right + " · ошибочных " + wrong + "</span>" +
-              (isTest ? "<span class='pill' id='clock'>" + clockText() + "</span>" : "") +
-              (streak >= 3 ? "<span class='pill streak'>серия " + streak + " 🔥</span>" : "") +
-            "</div>" +
-            "<button class='btn ghost' id='quit'>Завершить</button>" +
+          "<div class='session-strip'>" +
+            "<span class='session-count'>" + (done + 1) + " / " + total + "</span>" +
+            "<span class='session-score'>✓ " + right + " · ✗ " + wrong +
+              (streak >= 3 ? " · серия " + streak + " 🔥" : "") + "</span>" +
+            (isTest ? "<span class='session-what'>тест · <span id='clock'>" + clockText() + "</span></span>" :
+                      "<span class='session-what'>" + esc(mode ? mode.title : cfg.mode) + "</span>") +
+            "<button class='btn ghost mini' id='quit'>Завершить</button>" +
           "</div>" +
           "<div class='progress-line'><i style='width:" + Math.round((done / total) * 100) + "%'></i></div>" +
           body +
         "</div>";
       var quit = document.getElementById("quit");
       if (quit) quit.onclick = finish;
+      stickToTop(mount);
     }
 
     function current() {
@@ -882,7 +1167,7 @@
       var q = buildQuestion(cfg.scope, cfg.mode, entry, pool);
       if (!q) { idx++; return null; }
       q.entry = entry;
-      mount._session = { q: q };   // доступно автотесту логики (проверка правильности ответов)
+      mount._session = { q: q, total: queue.length };   // доступно автотесту логики (проверка правильности ответов и полноты захода)
       return q;
     }
 
@@ -962,6 +1247,7 @@
         var swipe = null;
         fc.onpointerdown = function (e) {
           if (e.pointerType === "mouse") return;
+          lockHorizontalScroll();
           swipe = { x: e.clientX, y: e.clientY, dx: 0, id: e.pointerId };
           fc.classList.add("dragging");
         };
@@ -970,8 +1256,12 @@
           swipe.dx = e.clientX - swipe.x;
           var dy = Math.abs(e.clientY - swipe.y);
           if (Math.abs(swipe.dx) > dy) {
-            var shift = Math.max(-80, Math.min(80, swipe.dx * 0.45));
-            fc.style.transform = "translateX(" + shift + "px) rotate(" + (shift / 22) + "deg)";
+            lockHorizontalScroll();
+            // карточку отклоняем не больше чем на пятую часть её ширины: большой сдвиг
+            // на узком экране вылезал за край и тянул вправо всю страницу
+            var lim = Math.max(26, Math.min(60, (fc.clientWidth || 300) * 0.18));
+            var shift = Math.max(-lim, Math.min(lim, swipe.dx * 0.4));
+            fc.style.transform = "translateX(" + shift + "px) rotate(" + (shift / 26) + "deg)";
           }
         };
         function releaseSwipe(dx, byFinger) {
@@ -979,6 +1269,7 @@
           swipe = null;
           fc.classList.remove("dragging");
           fc.style.transform = "";
+          lockHorizontalScroll();
           if (!byFinger) return;
           if (!active && Math.abs(dx) < 45) return;
           if (Math.abs(dx) < 45) return;
@@ -1035,7 +1326,7 @@
           bestStreak = Math.max(bestStreak, streak);
           JLPT.beep(ok ? "ok" : "no");
           autoSay(q.say);
-          var lines = buildExplain(q, q.entry, ok);
+          var lines = buildExplain(q, q.entry, ok, chosen);
           document.getElementById("fb").innerHTML =
             "<div class='feedback " + (ok ? "ok" : "no") + "'>" + (ok ? "Верно." : "Неверно.") + "</div>" +
             explainHtml(lines) +
@@ -1287,6 +1578,7 @@
       }
       var again = document.getElementById("again");
       if (again) again.onclick = function () { cfg.start(mount); };
+      stickToTop(mount);
 
       // «Показать иероглиф или слово» в списке ошибок: прячет и возвращает строку.
       Array.prototype.forEach.call(document.querySelectorAll("[data-show]"), function (b) {

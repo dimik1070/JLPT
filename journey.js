@@ -4,7 +4,7 @@
 остановкам (слова, кандзи, конструкции и пазлы предложений). У остановки есть прогресс
 0–100%: это доля её элементов, по которым есть хотя бы один верный ответ в мини-играх
 (или которые уже уверенно знакомы по тренажёру). Следующая остановка открывается, когда
-на предыдущей набрано 80%.
+на предыдущей набрано 85% (порог лежит в чанке data/journeymaps.js — поле pass).
 
 Прогресс пути лежит в localStorage (jlpt4.journey.v1) рядом с остальным прогрессом сайта. */
 (function () {
@@ -13,7 +13,7 @@
   var esc = JLPT.esc;
 
   var KEY = "jlpt4.journey.v1";
-  var PASS = 80;
+  var PASS = 85;   // сколько процентов остановки нужно набрать, чтобы открыть следующую
 
   /* Мини-игры остановки: всё уже существующие режимы тренажёра, но материал —
      только тот, что лежит на этой остановке. */
@@ -224,11 +224,11 @@
     }).join("");
 
     appEl.innerHTML =
-      "<section class='section'><h2>Путешествие по Японии</h2>" +
+      "<section class='section journey-page'><h2>Путешествие по Японии</h2>" +
       "<p class='sub'>Две карты: <b>N5</b> и <b>N4</b>. Уровень разложен по остановкам — на каждой лежат " +
       "её слова, иероглифы, конструкции и предложения. Остановка закрывается, когда по её элементам есть " +
-      "верные ответы: прогресс 0–100%, а следующие " + PASS + "% открывают дорогу дальше. Внутри остановки — " +
-      "мини-игры: перевод, аудирование, пропуски, чтение кандзи, конструкции и сборка предложений на слух.</p>" +
+      "верные ответы: прогресс 0–100%, а " + PASS + "% открывают дорогу дальше. Каждая мини-игра проходит " +
+      "через ВЕСЬ материал остановки — все её слова, все иероглифы и все конструкции, ничего не пропускается.</p>" +
       tabs + stats +
       "<div class='journey-wrap'>" + ribbon + "</div>" + mapPanel +
       "<div class='card stop-card' id='stop-card'>" +
@@ -251,6 +251,11 @@
         "</div>" +
         "<h3 style='margin-top:18px'>Мини-игры остановки</h3>" +
         "<div class='mini-grid'>" + taskHtml + "</div>" +
+      "</div>" +
+      "<div class='play-strip' id='play-strip'>" +
+        "<button class='btn ghost mini' id='back-map'>← к карте</button>" +
+        "<span class='pill' id='play-label'></span>" +
+        "<span class='pill' id='play-pct'></span>" +
       "</div>" +
       "<div id='journey-play' class='section'></div>" +
       "<div id='journey-after' class='section'></div>" +
@@ -340,8 +345,17 @@
     if (afterEl) afterEl.innerHTML = "";
     var stop = map.stops[stopIndex];
     var stopStore = stopState(stop.id);
+    var pctNow = progressOf(stop, stopStore, boxOf);
+
+    /* Мини-игра переезжает в начало страницы: сразу под шапкой остаются полоса
+       с названием игры и сама карточка, а карта, лента маршрута и список игр
+       опускаются вниз и скрыты, пока идёт заход. */
+    if (afterEl && JLPT.moveFront) JLPT.moveFront(afterEl);
+    JLPT.startPlay(mount, "play-strip", "play-label", task.emoji + " " + task.title);
+    var pctPill = document.getElementById("play-pct");
+    if (pctPill) pctPill.textContent = "прогресс остановки " + pctNow + "%";
     mount.innerHTML = "<div class='empty'>Готовлю мини-игру «" + esc(task.title) + "»…</div>";
-    toView(mount);
+    if (JLPT.stickToTop) JLPT.stickToTop(mount);
 
     var wanted = {};
     if (task.scope === "vocab") (stop.words || []).forEach(function (id) { wanted["w:" + id] = true; });
@@ -359,9 +373,11 @@
         return;
       }
       // Сначала то, что на остановке ещё не закрыто, потом закрепление остального.
+      // Игра берёт ВЕСЬ материал остановки: ни слова, ни иероглифы, ни конструкции не
+      // пропускаются, иначе прогресс остановки не отражал бы реальное знание.
       var fresh = scoped.filter(function (e) { return !isClosed(e.key, stopStore, boxOf); });
-      var later = JLPT.shuffle(scoped.filter(function (e) { return isClosed(e.key, stopStore, boxOf); }));
-      var queue = JLPT.shuffle(fresh).concat(later).slice(0, task.count);
+      var later = scoped.filter(function (e) { return isClosed(e.key, stopStore, boxOf); });
+      var queue = fresh.concat(later);
 
       var cfg = {
         scope: task.scope,
@@ -428,6 +444,8 @@
     var pct = progressOf(stop, stopState(stop.id), boxOf);
     var pill = document.getElementById("stop-pct");
     if (pill) pill.textContent = "прогресс " + pct + "%";
+    var playPill = document.getElementById("play-pct");
+    if (playPill) playPill.textContent = "прогресс остановки " + pct + "%";
     var holder = document.getElementById("stop-bar");
     if (holder) holder.innerHTML = bar(pct, "big");
     Array.prototype.forEach.call(document.querySelectorAll("[data-stop]"), function (el) {
@@ -478,6 +496,17 @@
         render(appEl, journey);
       };
     }
+    /* «← к карте»: карта и игры возвращаются на экран, игра продолжается снизу */
+    var backMap = document.getElementById("back-map");
+    if (backMap) {
+      backMap.onclick = function () {
+        var section = appEl.querySelector(".journey-page");
+        JLPT.endPlay(section, document.getElementById("stop-card"));
+        var pctPill = document.getElementById("play-pct");
+        if (pctPill) pctPill.textContent = "прогресс остановки " +
+          progressOf(map.stops[currentIndex], stopState(map.stops[currentIndex].id), boxOf) + "%";
+      };
+    }
     Array.prototype.forEach.call(appEl.querySelectorAll(".mini-game"), function (card) {
       var task = TASKS.filter(function (t) { return t.id === card.getAttribute("data-task"); })[0];
       var button = card.querySelector("button");
@@ -500,6 +529,11 @@
           return;
         }
         indexPuzzles(parts[1]);
+        // порог прохода задаёт файл карт: один источник правды для сайта и теста
+        if (journey.pass) {
+          PASS = journey.pass;
+          JLPT.journeyMath.passMark = PASS;
+        }
         render(appEl, journey);
       });
   };
