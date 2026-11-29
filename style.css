@@ -105,16 +105,21 @@ nav a.active { background: var(--ink); color: #fff; }
 
 /* ---------- меню разделов в шапке: раскрывается по кнопке ---------- */
 .menu-wrap { position: relative; margin-left: auto; }
-.menu-btn {
-  width: auto; padding: 0 12px; display: inline-flex; align-items: center; gap: 7px;
-  font-family: var(--ui-font); font-weight: 700; font-size: 13px;
+/* .icon-btn задаёт квадрат 36×36 позже по файлу, поэтому правило меню пишу с двумя
+   классами: иначе на широком экране кнопка «Разделы» оставалась квадратной и надпись
+   обрезалась, наезжая на ♪ */
+.icon-btn.menu-btn {
+  width: auto; min-width: 36px; height: 36px; padding: 0 13px;
+  display: inline-flex; align-items: center; gap: 7px;
+  font-family: var(--ui-font); font-weight: 700; font-size: 13px; white-space: nowrap;
 }
 .menu-btn .caret { font-size: 10px; color: var(--violet); transition: transform .2s; }
 .menu-btn[aria-expanded="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .menu-btn[aria-expanded="true"] .caret { transform: rotate(180deg); color: #fff; }
 .menu-panel {
   position: absolute; right: 0; top: calc(100% + 8px); z-index: 40;
-  display: grid; gap: 3px; min-width: 268px; max-width: calc(100vw - 24px);
+  display: grid; gap: 3px; min-width: 268px; max-width: calc(100% - 24px);
+  max-height: calc(100vh - var(--header-h) - 16px); overflow-y: auto;
   padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 16px;
   box-shadow: 0 22px 46px -22px rgba(24, 20, 60, .45);
 }
@@ -646,6 +651,53 @@ section.playing .mini-grid { display: none; }
 /* широкие мониторы: текст не растягивается на всю ширину */
 @media (min-width: 1400px) {
   main { padding: 30px 24px 70px; }
+}
+
+/* ---------- широкий экран: меню разделов ---------- */
+/* 1) содержимое шапки стоит над тем же столбцом, что и main (1120 px), иначе на
+   27-дюймовом мониторе разделы разлетаются по краям, а меню висит в углу;
+   2) панель меню — не колонка на 7 строк поверх контента, а плитка в 2–3 столбца. */
+@media (min-width: 1160px) {
+  /* проценты, а не 100vw: 100vw включает полосу прокрутки, из-за чего шапка и панель
+     разъезжались с содержимым страницы на ширину полосы */
+  .topbar { padding-left: max(20px, calc((100% - 1120px) / 2)); padding-right: max(20px, calc((100% - 1120px) / 2)); }
+}
+@media (min-width: 821px) and (max-width: 1023px) {
+  /* на узком «планшетном» окне семь ссылок + кнопка меню + две кнопки не помещаются:
+     ссылки прячутся, разделы остаются в раскрывающемся меню */
+  nav { display: none; }
+  .voice-panel { right: 10px; width: min(340px, calc(100% - 20px)); }
+}
+@media (min-width: 1024px) {
+  /* ссылки в шапке уже видны, поэтому меню стоит сразу за ними, а не в другом конце строки */
+  .menu-wrap { margin-left: 0; }
+}
+@media (min-width: 1024px) and (max-width: 1159px) {
+  /* в этом окне строка «логотип + 7 ссылок + Разделы + ♪ + あ» впритык не влезает:
+     ссылки чуть компактнее, чтобы кнопка «Разделы» не вылезала за правый край шапки */
+  .topbar { gap: 8px; }
+  nav a { padding: 7px 10px; font-size: 13px; }
+  .icon-btn.menu-btn { padding: 0 11px; font-size: 12px; }
+}
+@media (min-width: 641px) {
+  /* панель прижимаем к правому краю того же столбца, что и содержимое страницы:
+     иначе она висела под кнопкой, а справа оставался пустой кусок до края контента */
+  .menu-panel {
+    position: fixed; left: auto; top: calc(var(--header-h) + 6px);
+    right: max(20px, calc((100% - 1120px) / 2));
+  }
+}
+@media (min-width: 900px) {
+  .menu-panel {
+    grid-template-columns: repeat(2, minmax(250px, 1fr));
+    min-width: 520px; max-width: min(760px, calc(100% - 24px));
+  }
+}
+@media (min-width: 1300px) {
+  .menu-panel {
+    grid-template-columns: repeat(3, minmax(240px, 1fr));
+    min-width: 740px; max-width: min(1000px, calc(100% - 24px));
+  }
 }
 
 /* печатная версия */
