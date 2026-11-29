@@ -202,6 +202,100 @@
     return found || null;
   }
 
+  /* ------------------------------------------------ блоки остановок ------- */
+  /* Разделы «Слова», «Кандзи» и «Грамматика» могут показывать тот же материал, что
+     лежит на карте пути, — блоками по остановкам: «東京 · Токио» — 49 слов, 7 кандзи,
+     6 конструкций. Здесь только разбиение по остановкам (одна карта правды с
+     «Путешествием»), карточки в блоках рисует app.js. */
+  var indexCache = { journey: null, scopes: {} };
+
+  function idsOf(stop, scope) {
+    if (scope === "vocab") return stop.words || [];
+    if (scope === "kanji") return stop.kanjiChars || [];
+    if (scope === "grammar") return stop.grammar || [];
+    if (scope === "sentence") return stop.puzzles || [];
+    return [];
+  }
+
+  // element id -> остановка, где он лежит (первая по порядку карты: там он и изучается)
+  function buildStopIndex(scope, journey) {
+    var index = {};
+    (journey.maps || []).forEach(function (m) {
+      (m.stops || []).forEach(function (s, i) {
+        idsOf(s, scope).forEach(function (id) {
+          var key = String(id);
+          if (index[key]) return;
+          index[key] = {
+            mapId: m.id, mapTitle: m.title, mapLevel: m.level,
+            stop: s, n: i + 1, total: (m.stops || []).length
+          };
+        });
+      });
+    });
+    return index;
+  }
+
+  function stopIndexOf(scope, journey) {
+    if (!journey || !(journey.maps || []).length) return null;
+    if (indexCache.journey !== journey) indexCache = { journey: journey, scopes: {} };
+    if (!indexCache.scopes[scope]) indexCache.scopes[scope] = buildStopIndex(scope, journey);
+    return indexCache.scopes[scope];
+  }
+
+  /* Блоки в порядке карты. opts.map — карта ("n5" / "n4") или пусто = обе карты;
+     opts.stop — id одной остановки или пусто = все остановки сразу.
+     Что на карте не разложено (например кандзи вне списков JLPT), честно попадает
+     в последний блок «вне остановок». */
+  function groupsOfStops(scope, journey, rows, keyOf, opts) {
+    var index = stopIndexOf(scope, journey);
+    if (!index) return null;
+    opts = opts || {};
+    var buckets = {}, rest = [];
+    (rows || []).forEach(function (row) {
+      var hit = index[String(keyOf(row))];
+      if (!hit) { rest.push(row); return; }
+      if (opts.map && hit.mapId !== opts.map) { rest.push(row); return; }
+      var bucket = buckets[hit.mapId + "|" + hit.stop.id];
+      if (!bucket) {
+        bucket = buckets[hit.mapId + "|" + hit.stop.id] = {
+          id: hit.stop.id, mapId: hit.mapId, mapTitle: hit.mapTitle, mapLevel: hit.mapLevel,
+          stop: hit.stop, n: hit.n, total: hit.total, items: []
+        };
+      }
+      bucket.items.push(row);
+    });
+    var out = [];
+    (journey.maps || []).forEach(function (m) {
+      if (opts.map && m.id !== opts.map) return;
+      (m.stops || []).forEach(function (s) {
+        var bucket = buckets[m.id + "|" + s.id];
+        if (bucket && bucket.items.length) out.push(bucket);
+      });
+    });
+    if (opts.stop) out = out.filter(function (g) { return g.id === opts.stop; });
+    else if (rest.length) out.push({ id: "rest", rest: true, items: rest });
+    return out;
+  }
+
+  // Открыть нужную остановку по ссылке вида #/journey?stop=n4-03
+  function pickStop(journey, id) {
+    var maps = journey.maps || [];
+    for (var i = 0; i < maps.length; i++) {
+      if (findStop(maps[i], id)) { store.map = maps[i].id; store.stop = id; return true; }
+    }
+    return false;
+  }
+
+  JLPT.journeyGroups = {
+    index: stopIndexOf,
+    blocks: function (scope, journey, rows, keyOf, opts) {
+      return groupsOfStops(scope, journey, rows, keyOf, opts);
+    },
+    idsOf: idsOf,
+    counts: counts,
+    pickStop: pickStop
+  };
+
   /* ------------------------------------------------ rendering ------------ */
   function render(appEl, journey) {
     var map = findMap(journey, store.map);
@@ -684,7 +778,7 @@
   }
 
   /* ------------------------------------------------ page entry ----------- */
-  JLPT.journeyPage = function (appEl) {
+  JLPT.journeyPage = function (appEl, query) {
     appEl.innerHTML = "<section class='section'><h2>Путешествие</h2>" +
       "<div class='empty'>Загружаю карты уровня…</div></section>";
     Promise.all([JLPT.journeyData(), JLPT.puzzles(null), JLPT.hints ? JLPT.hints() : Promise.resolve(null)])
@@ -702,6 +796,8 @@
           PASS = journey.pass;
           JLPT.journeyMath.passMark = PASS;
         }
+        // ссылка вида #/journey?stop=n4-03 открывает прямо эту остановку
+        if (query && query.stop) pickStop(journey, query.stop);
         render(appEl, journey);
       });
   };

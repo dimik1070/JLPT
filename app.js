@@ -50,6 +50,113 @@
     return "<div class='group'><span class='group-label'>" + esc(label) + "</span>" + body + "</div>";
   }
 
+  /* ---------- материал блоками по остановкам «Путешествия» ----------------
+     Тот же разбивка слов, кандзи и грамматики, что на карте пути: блок
+     «東京 · Токио» — 49 слов, 7 кандзи, 6 конструкций. Разбивку даёт
+     journey.js (JLPT.journeyGroups), здесь только заголовки блоков и карточки. */
+  var GROUP_TABS = [["list", "одним списком"], ["stops", "блоками по остановкам"]];
+
+  function blockLimitsHtml(values, active) {
+    return values.map(function (n) {
+      return "<option value='" + n + "'" + (n === active ? " selected" : "") + ">" +
+        (n ? "по " + n : "все карточки") + "</option>";
+    }).join("");
+  }
+
+  // список остановок в фильтрах: id + название + состав остановки
+  function stopSelectHtml(journey, mapId, active) {
+    var html = "<select class='input' id='stop'><option value=''" + (active ? "" : " selected") + ">" +
+      "все остановки" + (mapId ? "" : " обеих карт") + "</option>";
+    (journey.maps || []).forEach(function (m) {
+      if (mapId && m.id !== mapId) return;
+      html += "<optgroup label='" + esc(m.title) + "'>";
+      (m.stops || []).forEach(function (s, i) {
+        html += "<option value='" + esc(s.id) + "'" + (s.id === active ? " selected" : "") + ">" +
+          esc((s.n || (i + 1)) + " · " + s.kanji + " " + s.ru + " (" + JLPT.journeyGroups.counts(s) + ")") +
+          "</option>";
+      });
+      html += "</optgroup>";
+    });
+    return html + "</select>";
+  }
+
+  function stopLabel(journey, id) {
+    var label = id;
+    (journey.maps || []).forEach(function (m) {
+      (m.stops || []).forEach(function (s) { if (s.id === id) label = s.kanji + " " + s.ru; });
+    });
+    return label;
+  }
+
+  // «на 1 остановке» / «на 14 остановках»
+  function stopsPhrase(n) {
+    var one = (n % 10 === 1) && (n % 100 !== 11);
+    return "на " + n + (one ? " остановке" : " остановках");
+  }
+
+  /* Один блок = одна остановка: в заголовке эмодзи, номер на карте, название,
+     состав остановки и кнопки «тренажёр этой остановки» и «остановка на карте». */
+  function renderStopBlocks(listEl, groups, o) {
+    var openId = (o.openId && groups.some(function (g) { return g.id === o.openId; }))
+      ? o.openId : (groups[0] ? groups[0].id : "");
+    var openAll = o.openAll || groups.length <= 2;
+    listEl.innerHTML = groups.map(function (g) {
+      var items = g.items, cap = o.blockLimit;            // 0 = все карточки блока
+      var shown = cap ? Math.min(items.length, o.shown[g.id] || cap) : items.length;
+      var open = openAll || (Object.prototype.hasOwnProperty.call(o.open, g.id)
+        ? o.open[g.id] : g.id === openId);
+      var head = g.rest
+        ? "<span class='sb-emoji'>🧩</span><span class='sb-name'><b>Вне остановок</b>" +
+          "<i>этого материала на карте пути нет</i></span><span class='pill'>" +
+          items.length + " " + o.noun + "</span>"
+        : "<span class='sb-emoji'>" + g.stop.emoji + "</span>" +
+          "<span class='sb-n'>" + g.n + " / " + g.total + "</span>" +
+          "<span class='sb-name'><b>" + esc(g.stop.kanji) + "</b><i>" + esc(g.stop.ru) + " · " +
+            esc(g.stop.romaji) + " · " + esc(g.mapTitle) + "</i></span>" +
+          "<span class='pill'>" + esc(JLPT.journeyGroups.counts(g.stop)) + "</span>" +
+          (shown < items.length ? "<span class='pill'>показано " + shown + " из " + items.length + "</span>" : "");
+      var actions = g.rest ? "" :
+        "<div class='row sb-actions'>" +
+          "<a class='btn pink mini' href='#/train?scope=" + o.scope + "&level=" + esc(g.mapLevel || "") +
+            "&keys=" + encodeURIComponent(items.map(o.keyOf).join(",")) + "'>🎯 Тренажёр этой остановки</a>" +
+          "<a class='btn ghost mini' href='#/journey?stop=" + encodeURIComponent(g.id) + "'>🧭 Остановка на карте пути</a>" +
+        "</div>";
+      var more = shown < items.length
+        ? "<button class='btn ghost mini' data-block='" + esc(g.id) + "'>Показать ещё " +
+          Math.min(cap || items.length, items.length - shown) + " " + o.noun + "</button>"
+        : "";
+      return "<details class='card stop-block" + (g.rest ? " rest-block" : "") + "' data-blockid='" +
+        esc(g.id) + "'" + (open ? " open" : "") + ">" +
+        "<summary>" + head + "<span class='caret sb-caret'>▶</span></summary>" +
+        (g.rest ? "" : "<p class='sub sb-note'>" + esc(g.stop.note) + "</p>") +
+        actions +
+        "<div class='grid " + o.cols + " block-grid'>" + items.slice(0, shown).map(o.card).join("") + "</div>" +
+        more +
+        "</details>";
+    }).join("");
+  }
+
+  /* Кнопки «показать ещё» внутри блока и «развернуть / свернуть все блоки».
+     openState запоминает, какие блоки пользователь уже раскрыл, чтобы перерисовка
+     (фильтр, «показать ещё») не сворачивала их обратно. */
+  function wireStopBlocks(listEl, openState, onMore) {
+    Array.prototype.forEach.call(listEl.querySelectorAll("[data-block]"), function (b) {
+      b.onclick = function () { onMore(b.getAttribute("data-block")); };
+    });
+    Array.prototype.forEach.call(listEl.querySelectorAll(".stop-block"), function (d) {
+      if (!d.addEventListener) return;
+      d.addEventListener("toggle", function () {
+        openState[d.getAttribute("data-blockid")] = !!d.open;
+      });
+    });
+    var openBtn = document.getElementById("blocks-open"), closeBtn = document.getElementById("blocks-close");
+    function setAll(open) {
+      Array.prototype.forEach.call(listEl.querySelectorAll(".stop-block"), function (d) { d.open = open; });
+    }
+    if (openBtn) openBtn.onclick = function () { setAll(true); };
+    if (closeBtn) closeBtn.onclick = function () { setAll(false); };
+  }
+
   /* Полоса над игрой: её видно только пока идёт заход (класс .playing в CSS).
      Нажав «← …» можно вернуться к режимам, не прерывая тренировку. */
   function playStrip(backId, backLabel) {
@@ -239,7 +346,8 @@
   }
 
   /* ------------------------------------------------- words page --------- */
-  var wordFilters = { level: "", pos: "", q: "", limit: 40, sort: "reading" };
+  var wordFilters = { level: "", pos: "", q: "", limit: 40, sort: "reading", group: "list", stop: "", blockLimit: 25 };
+  var WORD_BLOCK_LIMITS = [12, 25, 50, 0];
   var WORD_SORTS = [
     ["reading", "по чтению (японский порядок)"],
     ["word", "по иероглифу"],
@@ -249,23 +357,38 @@
   ];
   function pageWords(preset) {
     setHTML(appEl, "<div class='empty'>Загрузка словаря…</div>");
-    JLPT.vocab().then(function (all) {
+    Promise.all([JLPT.vocab(), JLPT.journeyData()]).then(function (res) {
+      var all = res[0], journey = res[1];
+      var stopsOn = !!(journey && (journey.maps || []).length);
       var posList = {};
       all.forEach(function (v) { (v.pos || []).forEach(function (p) { posList[p] = (posList[p] || 0) + 1; }); });
       var posKeys = Object.keys(posList).sort(function (a, b) { return posList[b] - posList[a]; });
       if (preset && preset.level) wordFilters.level = preset.level;
+      if (preset && preset.group) wordFilters.group = preset.group;
+      if (preset && preset.stop) wordFilters.stop = preset.stop;
+      if (!stopsOn) wordFilters.group = "list";
+      var byStops = stopsOn && wordFilters.group === "stops";
+      // уровень задает карту: N5 — карта N5, N4 — карта N4, «все слова» — обе карты
+      var blockMap = wordFilters.level === "N5" ? "n5" : wordFilters.level === "N4" ? "n4" : "";
 
       var sortLabel = (WORD_SORTS.filter(function (s) { return s[0] === wordFilters.sort; })[0] || WORD_SORTS[0])[1];
       var posLabel = wordFilters.pos ? wordFilters.pos : "все части речи";
-      var chosen = posLabel + " · " + sortLabel + " · по " + wordFilters.limit;
+      var chosen = posLabel + " · " + sortLabel + " · " +
+        (byStops ? "блоками: " + (wordFilters.stop ? stopLabel(journey, wordFilters.stop) : "все остановки")
+                 : "по " + wordFilters.limit);
 
       setHTML(appEl,
         "<section class='section'><h2>Слова N5 + N4</h2>" +
-        "<p class='sub'>Поиск по кандзи, кане, ромадзи и русскому переводу.</p>" +
+        "<p class='sub'>Поиск по кандзи, кане, ромадзи и русскому переводу." +
+        (stopsOn ? " Режим «блоками по остановкам» показывает словарь так же, как он разложен на карте «Путешествия»." : "") +
+        "</p>" +
         subtabs([["", "Все слова"], ["N5", "Уровень N5"], ["N4", "Уровень N4"]], wordFilters.level, "l") +
+        (stopsOn ? subtabs(GROUP_TABS, wordFilters.group, "grp") : "") +
         "<div class='filters'>" +
           "<input class='input' id='q' placeholder='есть, 食べる, taberu…' value=" + JSON.stringify(wordFilters.q) + ">" +
           "<button class='btn violet' id='drill'>Тренировать этот набор</button>" +
+          (byStops ? "<button class='btn ghost mini' id='blocks-open'>развернуть все блоки</button>" +
+                     "<button class='btn ghost mini' id='blocks-close'>свернуть все блоки</button>" : "") +
           "<span class='count' id='count'></span>" +
         "</div>" +
         filterPanel("Фильтры и сортировка", chosen,
@@ -278,18 +401,24 @@
             "<select class='input' id='sort'>" + WORD_SORTS.map(function (s) {
               return "<option value='" + s[0] + "'" + (wordFilters.sort === s[0] ? " selected" : "") + ">" + esc(s[1]) + "</option>";
             }).join("") + "</select>") +
-          group("показывать",
-            "<select class='input' id='limit'>" + [40, 100, 200, 400].map(function (n) {
-              return "<option value='" + n + "'" + (wordFilters.limit === n ? " selected" : "") + ">по " + n + "</option>";
-            }).join("") + "</select>") +
+          (byStops
+            ? group("остановка", stopSelectHtml(journey, blockMap, wordFilters.stop)) +
+              group("карточек в блоке", "<select class='input' id='blimit'>" +
+                blockLimitsHtml(WORD_BLOCK_LIMITS, wordFilters.blockLimit) + "</select>")
+            : group("показывать",
+                "<select class='input' id='limit'>" + [40, 100, 200, 400].map(function (n) {
+                  return "<option value='" + n + "'" + (wordFilters.limit === n ? " selected" : "") + ">по " + n + "</option>";
+                }).join("") + "</select>")) +
           "<a class='btn ghost' href='#/train?scope=vocab&level=" + (wordFilters.level || "") + "'>К тренажёру</a>",
           false) +
-        "<div class='grid cols-2' id='list'></div></section>");
+        "<div id='list'></div></section>");
 
       var qEl = document.getElementById("q");
       var posEl = document.getElementById("pos");
       var sortEl = document.getElementById("sort");
       var limitEl = document.getElementById("limit");
+      var stopEl = document.getElementById("stop");
+      var blimitEl = document.getElementById("blimit");
       var listEl = document.getElementById("list");
       var countEl = document.getElementById("count");
 
@@ -307,6 +436,8 @@
         });
       }
       var shownLimit = wordFilters.limit;
+      var blockShown = {};      // сколько карточек раскрыто в каждом блоке
+      var blockOpen = {};       // какие блоки раскрыл сам пользователь
       function sortRows(rows) {
         var s = wordFilters.sort;
         if (s === "reading") return rows;              // база уже упорядочена по чтению
@@ -325,12 +456,31 @@
         }
         return arr;
       }
-      function restart() { shownLimit = wordFilters.limit; draw(); }
+      function restart() { shownLimit = wordFilters.limit; blockShown = {}; draw(); }
       function draw() {
         var rows = sortRows(filtered());
+        if (byStops) {
+          var groups = JLPT.journeyGroups.blocks("vocab", journey, rows,
+            function (v) { return v.id; }, { map: blockMap, stop: wordFilters.stop });
+          var stops = (groups || []).filter(function (g) { return !g.rest; }).length;
+          countEl.textContent = rows.length + " слов " + stopsPhrase(stops) +
+            (wordFilters.stop ? " (выбрана одна)" : "");
+          renderStopBlocks(listEl, groups || [], {
+            scope: "vocab", cols: "cols-2", noun: "слов", card: cardWord,
+            keyOf: function (v) { return v.id; }, blockLimit: wordFilters.blockLimit,
+            shown: blockShown, open: blockOpen,
+            openId: JLPT.journeyStore ? JLPT.journeyStore().stop : ""
+          });
+          wireStopBlocks(listEl, blockOpen, function (id) {
+            blockShown[id] = (blockShown[id] || wordFilters.blockLimit) + (wordFilters.blockLimit || 12);
+            draw();
+          });
+          return;
+        }
         var shown = rows.slice(0, shownLimit);
         countEl.textContent = rows.length + " слов" + (shown.length < rows.length ? ", показано " + shown.length : "");
-        listEl.innerHTML = shown.map(cardWord).join("") || "<div class='empty'>Ничего не найдено.</div>";
+        listEl.innerHTML = "<div class='grid cols-2'>" +
+          (shown.map(cardWord).join("") || "<div class='empty'>Ничего не найдено.</div>") + "</div>";
         if (rows.length > shown.length) {
           var more = document.createElement("button");
           more.className = "btn ghost";
@@ -342,7 +492,16 @@
       qEl.oninput = function () { wordFilters.q = qEl.value; restart(); };
       posEl.onchange = function () { wordFilters.pos = posEl.value; restart(); };
       sortEl.onchange = function () { wordFilters.sort = sortEl.value; restart(); };
-      limitEl.onchange = function () { wordFilters.limit = parseInt(limitEl.value, 10) || 40; restart(); };
+      if (limitEl) limitEl.onchange = function () { wordFilters.limit = parseInt(limitEl.value, 10) || 40; restart(); };
+      if (stopEl) stopEl.onchange = function () { wordFilters.stop = stopEl.value; blockShown = {}; draw(); };
+      if (blimitEl) blimitEl.onchange = function () {
+        var v = parseInt(blimitEl.value, 10);
+        wordFilters.blockLimit = isNaN(v) ? 25 : v;
+        blockShown = {}; draw();
+      };
+      Array.prototype.forEach.call(document.querySelectorAll("[data-grp]"), function (b) {
+        b.onclick = function () { wordFilters.group = b.getAttribute("data-grp"); pageWords(); };
+      });
       Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) {
         b.onclick = function () {
           wordFilters.level = b.getAttribute("data-l");
@@ -363,7 +522,8 @@
   }
 
   /* ------------------------------------------------- kanji page --------- */
-  var kanjiFilters = { level: "", q: "", limit: 60, sort: "level", rad: "" };
+  var kanjiFilters = { level: "", q: "", limit: 60, sort: "level", rad: "", group: "list", stop: "", blockLimit: 60 };
+  var KANJI_BLOCK_LIMITS = [12, 60, 250, 0];
   var KANJI_SORTS = [
     ["level", "по уровню (N5 → N4)"],
     ["strokes", "по числу черточек"],
@@ -371,31 +531,50 @@
     ["radical", "по радикалу"],
     ["ru", "по русскому значению"]
   ];
-  function pageKanji() {
+  function pageKanji(preset) {
     setHTML(appEl, "<div class='empty'>Загрузка кандзи…</div>");
-    JLPT.kanji().then(function (all) {
+    Promise.all([JLPT.kanji(), JLPT.journeyData()]).then(function (res) {
+      var all = res[0], journey = res[1];
+      var stopsOn = !!(journey && (journey.maps || []).length);
+      if (preset && preset.level) kanjiFilters.level = preset.level;
+      if (preset && preset.group) kanjiFilters.group = preset.group;
+      if (preset && preset.stop) kanjiFilters.stop = preset.stop;
+      if (!stopsOn) kanjiFilters.group = "list";
+      var byStops = stopsOn && kanjiFilters.group === "stops";
+      var blockMap = kanjiFilters.level === "N5" ? "n5" : kanjiFilters.level === "N4" ? "n4" : "";
+
       var ksortLabel = (KANJI_SORTS.filter(function (s) { return s[0] === kanjiFilters.sort; })[0] || KANJI_SORTS[0])[1];
       setHTML(appEl,
         "<section class='section'><h2>Кандзи</h2>" +
         "<p class='sub'>253 иероглифа из списков N5 и N4 и " + all.filter(function (k) { return !k.core; }).length +
-        " тех, что встречаются в лексике N4.</p>" +
+        " тех, что встречаются в лексике N4." +
+        (stopsOn ? " Режим «блоками по остановкам» разкладывает иероглифы по карте «Путешествия»." : "") + "</p>" +
         subtabs([["", "Все кандзи"], ["N5", "Уровень N5"], ["N4", "Уровень N4"], ["core", "Только из списка JLPT"]],
           kanjiFilters.level, "l") +
+        (stopsOn ? subtabs(GROUP_TABS, kanjiFilters.group, "grp") : "") +
         "<div class='filters'>" +
           "<input class='input' id='q' placeholder='иероглиф, чтение или значение' value=" + JSON.stringify(kanjiFilters.q) + ">" +
           "<button class='btn violet' id='drill'>Тренировать кандзи</button>" +
+          (byStops ? "<button class='btn ghost mini' id='blocks-open'>развернуть все блоки</button>" +
+                     "<button class='btn ghost mini' id='blocks-close'>свернуть все блоки</button>" : "") +
           "<span class='count' id='count'></span>" +
         "</div>" +
         filterPanel("Фильтры и сортировка",
-          ksortLabel + " · по " + kanjiFilters.limit,
+          ksortLabel + " · " + (byStops
+            ? "блоками: " + (kanjiFilters.stop ? stopLabel(journey, kanjiFilters.stop) : "все остановки")
+            : "по " + kanjiFilters.limit),
           group("сортировка",
             "<select class='input' id='sort'>" + KANJI_SORTS.map(function (s) {
               return "<option value='" + s[0] + "'" + (kanjiFilters.sort === s[0] ? " selected" : "") + ">" + esc(s[1]) + "</option>";
             }).join("") + "</select>") +
-          group("показывать",
-            "<select class='input' id='limit'>" + [60, 120, 250, 725].map(function (n) {
-              return "<option value='" + n + "'" + (kanjiFilters.limit === n ? " selected" : "") + ">по " + n + "</option>";
-            }).join("") + "</select>") +
+          (byStops
+            ? group("остановка", stopSelectHtml(journey, blockMap, kanjiFilters.stop)) +
+              group("карточек в блоке", "<select class='input' id='blimit'>" +
+                blockLimitsHtml(KANJI_BLOCK_LIMITS, kanjiFilters.blockLimit) + "</select>")
+            : group("показывать",
+                "<select class='input' id='limit'>" + [60, 120, 250, 725].map(function (n) {
+                  return "<option value='" + n + "'" + (kanjiFilters.limit === n ? " selected" : "") + ">по " + n + "</option>";
+                }).join("") + "</select>")) +
           group("радикал",
             "<select class='input' id='rad'><option value=''>Любой радикал</option>" +
             all.map(function (k) { return k.radical; }).filter(function (r, i, list) { return r && list.indexOf(r) === i; })
@@ -404,10 +583,11 @@
               }).join("") + "</select>") +
           "<a class='btn ghost' href='#/train?scope=kanji'>К тренажёру</a>",
           false) +
-        "<div class='grid cols-3' id='list'></div></section>");
+        "<div id='list'></div></section>");
 
       var qEl = document.getElementById("q"), listEl = document.getElementById("list"), countEl = document.getElementById("count");
       var sortEl = document.getElementById("sort"), limitEl = document.getElementById("limit"), radEl = document.getElementById("rad");
+      var stopEl = document.getElementById("stop"), blimitEl = document.getElementById("blimit");
       function filtered() {
         var q = kanjiFilters.q.trim().toLowerCase();
         return all.filter(function (k) {
@@ -432,12 +612,32 @@
         return arr;
       }
       var shownLimit = kanjiFilters.limit;
-      function restart() { shownLimit = kanjiFilters.limit; draw(); }
+      var blockShown = {}, blockOpen = {};
+      function restart() { shownLimit = kanjiFilters.limit; blockShown = {}; draw(); }
       function draw() {
         var rows = sortRows(filtered());
+        if (byStops) {
+          var groups = JLPT.journeyGroups.blocks("kanji", journey, rows,
+            function (k) { return k.char; }, { map: blockMap, stop: kanjiFilters.stop });
+          var stops = (groups || []).filter(function (g) { return !g.rest; }).length;
+          countEl.textContent = rows.length + " иероглифов " + stopsPhrase(stops) +
+            (kanjiFilters.stop ? " (выбрана одна)" : "");
+          renderStopBlocks(listEl, groups || [], {
+            scope: "kanji", cols: "cols-3", noun: "иероглифов", card: cardKanji,
+            keyOf: function (k) { return k.char; }, blockLimit: kanjiFilters.blockLimit,
+            shown: blockShown, open: blockOpen,
+            openId: JLPT.journeyStore ? JLPT.journeyStore().stop : ""
+          });
+          wireStopBlocks(listEl, blockOpen, function (id) {
+            blockShown[id] = (blockShown[id] || kanjiFilters.blockLimit) + (kanjiFilters.blockLimit || 12);
+            draw();
+          });
+          return;
+        }
         var shown = rows.slice(0, shownLimit);
         countEl.textContent = rows.length + " иероглифов" + (shown.length < rows.length ? ", показано " + shown.length : "");
-        listEl.innerHTML = shown.map(cardKanji).join("") || "<div class='empty'>Не найдено.</div>";
+        listEl.innerHTML = "<div class='grid cols-3'>" +
+          (shown.map(cardKanji).join("") || "<div class='empty'>Не найдено.</div>") + "</div>";
         if (rows.length > shown.length) {
           var more = document.createElement("button");
           more.className = "btn ghost"; more.textContent = "Показать ещё " + Math.min(kanjiFilters.limit, rows.length - shown.length);
@@ -447,8 +647,17 @@
       }
       qEl.oninput = function () { kanjiFilters.q = qEl.value; restart(); };
       sortEl.onchange = function () { kanjiFilters.sort = sortEl.value; restart(); };
-      limitEl.onchange = function () { kanjiFilters.limit = parseInt(limitEl.value, 10) || 60; restart(); };
+      if (limitEl) limitEl.onchange = function () { kanjiFilters.limit = parseInt(limitEl.value, 10) || 60; restart(); };
+      if (stopEl) stopEl.onchange = function () { kanjiFilters.stop = stopEl.value; blockShown = {}; draw(); };
+      if (blimitEl) blimitEl.onchange = function () {
+        var v = parseInt(blimitEl.value, 10);
+        kanjiFilters.blockLimit = isNaN(v) ? 60 : v;
+        blockShown = {}; draw();
+      };
       radEl.onchange = function () { kanjiFilters.rad = radEl.value; restart(); };
+      Array.prototype.forEach.call(document.querySelectorAll("[data-grp]"), function (b) {
+        b.onclick = function () { kanjiFilters.group = b.getAttribute("data-grp"); pageKanji(); };
+      });
       Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) {
         b.onclick = function () {
           kanjiFilters.level = b.getAttribute("data-l");
@@ -511,16 +720,23 @@
   }
 
   /* ------------------------------------------------- grammar page ------- */
-  var gramFilters = { level: "", tag: "", q: "", sort: "level" };
+  var gramFilters = { level: "", tag: "", q: "", sort: "level", group: "list", stop: "" };
   var GRAM_SORTS = [
     ["level", "по уровню (N5 → N4)"],
     ["pattern", "по конструкции"],
     ["ru", "по русскому значению"]
   ];
-  function pageGrammar() {
+  function pageGrammar(preset) {
     setHTML(appEl, "<div class='empty'>Загрузка грамматики…</div>");
-    Promise.all([JLPT.grammar(), JLPT.meta()]).then(function (res) {
-      var all = res[0], meta = res[1];
+    Promise.all([JLPT.grammar(), JLPT.meta(), JLPT.journeyData()]).then(function (res) {
+      var all = res[0], meta = res[1], journey = res[2];
+      var stopsOn = !!(journey && (journey.maps || []).length);
+      if (preset && preset.level) gramFilters.level = preset.level;
+      if (preset && preset.group) gramFilters.group = preset.group;
+      if (preset && preset.stop) gramFilters.stop = preset.stop;
+      if (!stopsOn) gramFilters.group = "list";
+      var byStops = stopsOn && gramFilters.group === "stops";
+      var blockMap = gramFilters.level === "N5" ? "n5" : gramFilters.level === "N4" ? "n4" : "";
       var tagNames = {};
       meta.tags.forEach(function (t) { tagNames[t.tag] = t.ru; });
       var usedTags = {};
@@ -530,15 +746,21 @@
       var gsortLabel = (GRAM_SORTS.filter(function (s) { return s[0] === gramFilters.sort; })[0] || GRAM_SORTS[0])[1];
       setHTML(appEl,
         "<section class='section'><h2>Грамматика N5 + N4</h2>" +
-        "<p class='sub'>" + all.length + " конструкций: образование, значение, темы и примеры с переводом.</p>" +
+        "<p class='sub'>" + all.length + " конструкций: образование, значение, темы и примеры с переводом." +
+        (stopsOn ? " Режим «блоками по остановкам» разкладывает конструкции по карте «Путешествия»." : "") + "</p>" +
         subtabs([["", "Все конструкции"], ["N5", "Уровень N5"], ["N4", "Уровень N4"]], gramFilters.level, "l") +
+        (stopsOn ? subtabs(GROUP_TABS, gramFilters.group, "grp") : "") +
         "<div class='filters'>" +
           "<input class='input' id='q' placeholder='например: たい, はず, かな' value=" + JSON.stringify(gramFilters.q) + ">" +
           "<button class='btn violet' id='drill'>Тренировать этот набор</button>" +
+          (byStops ? "<button class='btn ghost mini' id='blocks-open'>развернуть все блоки</button>" +
+                     "<button class='btn ghost mini' id='blocks-close'>свернуть все блоки</button>" : "") +
           "<span class='count' id='count'></span>" +
         "</div>" +
         filterPanel("Фильтры и порядок",
-          (gramFilters.tag ? (tagNames[gramFilters.tag] || gramFilters.tag) : "все темы") + " · " + gsortLabel,
+          (gramFilters.tag ? (tagNames[gramFilters.tag] || gramFilters.tag) : "все темы") + " · " + gsortLabel +
+          " · " + (byStops ? "блоками: " + (gramFilters.stop ? stopLabel(journey, gramFilters.stop) : "все остановки")
+                           : "одним списком"),
           group("тема",
             "<select class='input' id='tag'><option value=''>Все темы</option>" +
             tagKeys.map(function (t) {
@@ -548,12 +770,13 @@
             "<select class='input' id='sort'>" + GRAM_SORTS.map(function (s) {
               return "<option value='" + s[0] + "'" + (gramFilters.sort === s[0] ? " selected" : "") + ">" + esc(s[1]) + "</option>";
             }).join("") + "</select>") +
+          (byStops ? group("остановка", stopSelectHtml(journey, blockMap, gramFilters.stop)) : "") +
           "<a class='btn ghost' href='#/train?scope=grammar&level=" + (gramFilters.level || "") + "'>К тренажёру</a>",
           false) +
-        "<div class='grid cols-2' id='list'></div></section>");
+        "<div id='list'></div></section>");
 
       var qEl = document.getElementById("q"), tagEl = document.getElementById("tag");
-      var sortEl = document.getElementById("sort");
+      var sortEl = document.getElementById("sort"), stopEl = document.getElementById("stop");
       var listEl = document.getElementById("list"), countEl = document.getElementById("count");
       function filtered() {
         var q = gramFilters.q.trim().toLowerCase();
@@ -576,14 +799,36 @@
         else if (s === "ru") arr.sort(function (a, b) { return String(a.ru || "").localeCompare(String(b.ru || ""), "ru"); });
         return arr;
       }
+      var blockOpen = {};
       function draw() {
         var rows = sortRows(filtered());
+        if (byStops) {
+          var groups = JLPT.journeyGroups.blocks("grammar", journey, rows,
+            function (g) { return g.id; }, { map: blockMap, stop: gramFilters.stop });
+          var stops = (groups || []).filter(function (g) { return !g.rest; }).length;
+          countEl.textContent = rows.length + " конструкций " + stopsPhrase(stops) +
+            (gramFilters.stop ? " (выбрана одна)" : "");
+          renderStopBlocks(listEl, groups || [], {
+            scope: "grammar", cols: "cols-2", noun: "конструкций",
+            card: function (g) { return cardGrammar(g, tagNames); },
+            keyOf: function (g) { return g.id; }, blockLimit: 0,
+            shown: {}, open: blockOpen,
+            openId: JLPT.journeyStore ? JLPT.journeyStore().stop : ""
+          });
+          wireStopBlocks(listEl, blockOpen, function () { draw(); });
+          return;
+        }
         countEl.textContent = rows.length + " конструкций";
-        listEl.innerHTML = rows.map(function (g) { return cardGrammar(g, tagNames); }).join("") || "<div class='empty'>Не найдено.</div>";
+        listEl.innerHTML = "<div class='grid cols-2'>" +
+          (rows.map(function (g) { return cardGrammar(g, tagNames); }).join("") || "<div class='empty'>Не найдено.</div>") + "</div>";
       }
       qEl.oninput = function () { gramFilters.q = qEl.value; draw(); };
       tagEl.onchange = function () { gramFilters.tag = tagEl.value; draw(); };
       sortEl.onchange = function () { gramFilters.sort = sortEl.value; draw(); };
+      if (stopEl) stopEl.onchange = function () { gramFilters.stop = stopEl.value; draw(); };
+      Array.prototype.forEach.call(document.querySelectorAll("[data-grp]"), function (b) {
+        b.onclick = function () { gramFilters.group = b.getAttribute("data-grp"); pageGrammar(); };
+      });
       Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) {
         b.onclick = function () {
           gramFilters.level = b.getAttribute("data-l");
@@ -861,10 +1106,10 @@
     // при переходе между разделами «игровое» уплотнение страницы снимается
     if (document.body && document.body.classList) document.body.classList.remove("playing");
     if (top === "words") return pageWords(r.query);
-    if (top === "kanji") return r.path[1] ? pageKanjiChar(r.path[1]) : pageKanji();
-    if (top === "grammar") return pageGrammar();
+    if (top === "kanji") return r.path[1] ? pageKanjiChar(r.path[1]) : pageKanji(r.query);
+    if (top === "grammar") return pageGrammar(r.query);
     if (top === "train") return pageTrain(r.query);
-    if (top === "journey") return window.JLPT.journeyPage ? window.JLPT.journeyPage(appEl) : pageHome();
+    if (top === "journey") return window.JLPT.journeyPage ? window.JLPT.journeyPage(appEl, r.query) : pageHome();
     if (top === "progress") return pageProgress();
     return pageHome();
   }

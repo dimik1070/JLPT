@@ -571,6 +571,48 @@ section.playing .mini-grid { display: none; }
 .pill.no { border-color: #f2c6ce; background: #ffe9ec; color: #a12234; }
 .circuit-note { margin-top: 4px; }
 
+/* ---------- разделы «Слова», «Кандзи», «Грамматика» блоками по остановкам ----------
+   Тот же материал, что на карте пути: заголовок остановки (эмодзи, номер, название,
+   состав) и карточки этой остановки внутри. */
+.stop-block { display: block; padding: 0; margin: 0 0 14px; border-left: 4px solid var(--violet); overflow: clip; }
+.stop-block > summary {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 16px; cursor: pointer; list-style: none; background: #fbf6ff;
+}
+.stop-block > summary::-webkit-details-marker { display: none; }
+.stop-block > summary:hover { background: #f6efff; }
+.stop-block[open] > summary { border-bottom: 1px solid var(--line); }
+.stop-block .sb-caret { transition: transform .2s; color: var(--violet); margin-left: auto; }
+.stop-block[open] .sb-caret { transform: rotate(90deg); }
+.stop-block .sb-emoji { font-size: 24px; }
+.stop-block .sb-n {
+  font-family: var(--ui-font); font-size: 12px; color: #7a7d8b;
+  border: 1px solid var(--line); border-radius: 999px; padding: 4px 9px;
+}
+.stop-block .sb-name { display: flex; flex-direction: column; line-height: 1.25; }
+.stop-block .sb-name b { font-size: 20px; }
+.stop-block .sb-name i { font-style: normal; font-size: 13px; color: #6b6e7d; }
+.stop-block .sb-note { padding: 12px 16px 0; }
+.stop-block .sb-actions { padding: 12px 16px 0; }
+.stop-block .block-grid { padding: 12px 16px 16px; }
+.stop-block > .btn { margin: 0 16px 16px; }
+.stop-block.rest-block { border-left-color: var(--gold); }
+.stop-block.rest-block > summary { background: #fffaf0; }
+@media (max-width: 640px) {
+  .stop-block .sb-name { flex: 1 1 100%; }
+  .stop-block .sb-caret { margin-left: 0; }
+  .stop-block .sb-actions .btn { flex: 1 1 100%; }
+  /* на телефоне заголовок блока должен оставаться коротким: иначе одна остановка
+     занимает полэкрана ещё до карточек */
+  .stop-block > summary { gap: 8px; padding: 10px 12px; }
+  .stop-block .sb-emoji { font-size: 21px; }
+  .stop-block .sb-name b { font-size: 18px; }
+  .stop-block .pill { font-size: 13px; padding: 5px 10px; }
+  .stop-block .block-grid { padding: 10px 12px 12px; }
+  .stop-block .sb-note { padding: 10px 12px 0; font-size: 13px; }
+  .stop-block .sb-actions { padding: 10px 12px 0; }
+}
+
 @media (min-width: 900px) {
   .route-map { display: block; }
 }
