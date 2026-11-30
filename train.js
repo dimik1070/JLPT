@@ -22,7 +22,7 @@
     { scope: "kanji", id: "kanji-strokes", title: "Сколько черточек", emoji: "🖊️", kind: "test", test: true, desc: "Тест на зрительную память: структура иероглифа и количество черточек." },
     { scope: "kanji", id: "kanji-word", title: "Чтение в слове", emoji: "📗", kind: "test", test: true, desc: "Тест: иероглиф внутри слова — выберите, как он читается именно здесь." },
     { scope: "kanji", id: "kanji-kanatype", title: "Напиши кандзи", emoji: "🖌️", kind: "test", test: true, desc: "Тест: по чтению и значению наберите иероглиф." },
-    { scope: "kanji", id: "kanji-trace", title: "Пропись иероглифа", emoji: "✍️", kind: "drill", desc: "Ведите черточки пальцем или мышью по порядку: тренажёр проверяет каждую черточку и подсказывает, где мимо. Порядок черточек — из KanjiVG." },
+    { scope: "kanji", id: "kanji-trace", title: "Пропись иероглифа", emoji: "✍️", kind: "drill", desc: "Ведите черточки пальцем или мышью по порядку, доводя каждую до конца: тренажёр проверяет совпадение, направление и длину черточки. Над доской — перевод и чтения иероглифа с озвучкой, под доской — линия прогресса: один сектор на одну черточку, без номеров. Строгость проверки — в настройках тренировки. Порядок черточек — из KanjiVG." },
     { scope: "grammar", id: "flash", title: "Карточки грамматики", emoji: "📚", kind: "drill", desc: "Конструкция → значение, образование и пример." },
     { scope: "grammar", id: "gram-meaning", title: "Конструкция → смысл", emoji: "🧩", kind: "drill", desc: "Выберите значение грамматической конструкции." },
     { scope: "grammar", id: "gram-pattern", title: "Смысл → конструкция", emoji: "🎯", kind: "drill", desc: "По русскому значению нужно восстановить конструкцию." },
@@ -790,9 +790,13 @@
       var order = strokes.map(function (s, i) { return (i + 1) + " " + s.label; }).join(" · ");
       return {
         type: "trace", key: entry.key, char: k.char, strokes: strokes,
-        question: "Пропишите иероглиф по черточкам: начните с " + (k.strokes || strokes.length) + "-черточной записи",
+        // Что за иероглиф: readings и перевод нужны прямо на доске прописи,
+        // иначе непонятно, что именно человек рисует.
+        ru: k.ru, on: k.on || [], kun: k.kun || [], ask: firstReading(k),
+        question: "Пропишите иероглиф " + k.char + " по черточкам: начните с " +
+                  (k.strokes || strokes.length) + "-черточной записи",
         tag: "пропись · " + strokes.length + " черточек",
-        expected: esc(k.char) + " — " + esc(k.ru),
+        expected: "<ruby>" + esc(k.char) + "</ruby> — " + esc(k.ru),
         explain: k.char + ": " + (k.on || []).join("・") + " / " + (k.kun || []).join("・") +
                  " — " + k.ru + " · порядок черточек: " + order,
         say: firstReading(k)
@@ -1041,6 +1045,18 @@
     return traceGuide;
   };
   JLPT.traceGuideValue = function () { return traceGuide; };
+
+  /* Насколько строго принимается черточка: "soft" — достаточно попасть в черточку,
+     "strict" (по умолчанию) — черточку нужно довести до её конца,
+     "hard" — до конца и почти точно по линии. Пороги живут в trace.js (LEVELS). */
+  var traceStrict = "strict";
+  JLPT.setTraceStrictness = function (value) {
+    var levels = (JLPT.traceMath && JLPT.traceMath.levels) || null;
+    traceStrict = levels && levels[value] ? value :
+      (JLPT.traceMath && JLPT.traceMath.defaultLevel) || "strict";
+    return traceStrict;
+  };
+  JLPT.traceStrictnessValue = function () { return traceStrict; };
 
   /* -------------------------------------------------- смешанный тест ---- */
   // Вопросы вперемешку из нескольких режимов — как на экзамене.
@@ -1512,7 +1528,8 @@
         /* Пропись иероглифа: черточки ведут по очереди пальцем по экрану или мышью.
            Как только палец оторвался, черточка проверяется по эталону KanjiVG и
            тут же становится видно, где прошло мимо. */
-        var trace = { at: 0, results: {}, attempts: {}, done: [], live: null, rejected: null, show: false, finished: false, pid: null };
+        var trace = { at: 0, results: {}, attempts: {}, done: [], live: null, rejected: null, show: false,
+                      finished: false, pid: null, part: null, miss: null, partial: null, cont: false, last: null };
         var GRIDN = JLPT.traceMath.grid;
 
         function traceStatus() {
@@ -1521,18 +1538,58 @@
             "<span class='trace-now'>" + (trace.finished ? "иероглиф прописан" :
               "черточка " + (trace.at + 1) + " из " + q.strokes.length) + "</span>" +
             "<span class='trace-shape'>" + esc(now ? now.label : "все черточки проведены") + "</span>" +
-            "<span class='trace-chips'>" + JLPT.traceChips(q, trace) + "</span></div>";
+            // Живая шкала: сколько эталонной черточки уже проведено. В режиме «по
+            // памяти её нет: иначе подсказка превращается в срисовывание по цифрам.
+            (traceGuide === "none" ? "" : "<span class='trace-progress' id='trace-progress'></span>") +
+            JLPT.traceBar(q, trace) + "</div>";
+        }
+        var TRACE_LEVEL_HINT = {
+          soft: "строгость свободная: важно попасть в черточку",
+          strict: "строгость строгая: черточку нужно довести до самого конца",
+          hard: "строгость очень строгая: до конца и по самой линии"
+        };
+        /* Что именно прописываем: перевод и чтения — сам иероглиф человек видит на
+           доске, повторять его в карточке незачем, только место съедает. Плюс кнопка чтения. */
+        function traceKanjiInfo() {
+          var on = (q.on || []).slice(0, 6).join("・");
+          var kun = (q.kun || []).slice(0, 6).join("・");
+          var meta = [];
+          if (on) meta.push("<span>オン: " + esc(on) + "</span>");
+          if (kun) meta.push("<span>クン: " + esc(kun) + "</span>");
+          return "<div class='trace-kanji'>" +
+            "<span class='trace-kanji-body'>" +
+              "<span class='trace-kanji-ru'>" + esc(String(q.ru || "").trim()) + "</span>" +
+              "<span class='kanji-meta'>" + meta.join("") + "</span>" +
+            "</span>" +
+            sayBtn(q.ask, "", "Прослушать чтение иероглифа") +
+            "</div>";
+        }
+        /* Пояснение «как вести черточку» длинное и нужно не всегда — свёрнуто в
+           маленькую кнопку информации. */
+        var traceHelp = false;
+        function traceHelpBlock(lvl) {
+          var tip = "ведите черточку одним движением: пальцем по экрану или мышью, " +
+            "от кружка с номером до конца черточки · " + TRACE_LEVEL_HINT[lvl.key] +
+            (lvl.key === "soft" ? "" : ", не дописанный хвост подсветится красным");
+          return "<div class='trace-help'>" +
+            "<button class='trace-help-btn' id='trace-help' title='как вести черточку' " +
+            "aria-expanded=\"" + (traceHelp ? "true" : "false") + "\">i</button>" +
+            (traceHelp ? "<div class='trace-foot'>" + tip + "</div>" : "") +
+            "</div>";
         }
         function traceShell(finishHtml) {
+          var lvl = JLPT.traceMath.levelOf(JLPT.traceStrictnessValue());
           renderShell(
             "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
-              esc(q.question) + sayBtn(q.ask, "inline") + "</div>" +
-            "<div class='trace-wrap'>" + traceStatus() + JLPT.traceBoard(q, trace, traceGuide) +
-            "<div class='trace-foot'>ведите черточку одним движением: пальцем по экрану или мышью, " +
-            "от начала черточки до её конца</div>" +
+              esc(q.question) + "</div>" +
+            traceKanjiInfo() +
+            "<div class='trace-wrap'>" + JLPT.traceBoard(q, trace, traceGuide) +
+            traceStatus() +
+            traceHelpBlock(lvl) +
             (finishHtml || "<div class='row trace-actions'>" +
               "<button class='btn ghost' id='trace-redo'>↺ стереть</button>" +
-              "<button class='btn violet' id='trace-show'>покажи, как надо</button>" +
+              (trace.canContinue ? "<button class='btn violet' id='trace-cont'>➜ довести черточку до конца</button>" : "") +
+              "<button class='btn ghost' id='trace-show'>покажи, как надо</button>" +
               "<button class='btn ghost' id='trace-skip'>пропустить черточку</button></div>") +
             "</div><div id='fb'></div>"
           );
@@ -1541,16 +1598,47 @@
           traceShell();
           traceWireBoard();
           var redo = document.getElementById("trace-redo");
-          if (redo) redo.onclick = function () { trace.rejected = null; trace.live = null; tracePaint(); };
+          if (redo) redo.onclick = function () {
+            trace.rejected = null; trace.live = null; trace.part = null; trace.miss = null;
+            trace.partial = null; trace.canContinue = false; trace.cont = false;
+            tracePaint();
+          };
+          var cont = document.getElementById("trace-cont");
+          if (cont) cont.onclick = function () {
+            // Доводка той же черточки: рисунок не стирается, палец продолжает с того места,
+            // где остановился, а не начатая заново черточка.
+            if (!trace.partial || !trace.partial.length) return;
+            trace.cont = true;
+            trace.canContinue = false;
+            trace.live = trace.partial.slice();
+            trace.frac = traceGuide === "none" ? 0
+              : JLPT.traceMath.progressOf(q.strokes[trace.at], trace.live).frac;
+            trace.rejected = null; trace.miss = null; trace.show = false;
+            tracePaint();
+            var fb = document.getElementById("fb");
+            if (fb) fb.innerHTML = explainHtml([{ cls: "why", html:
+              "доводите эту же черточку: поставьте палец там, где остановились, и ведите её до конца" }]);
+          };
           var showBtn = document.getElementById("trace-show");
           if (showBtn) showBtn.onclick = function () { trace.show = true; tracePaint(); };
           var skip = document.getElementById("trace-skip");
           if (skip) skip.onclick = traceSkip;
+          var help = document.getElementById("trace-help");
+          if (help) help.onclick = function () { traceHelp = !traceHelp; tracePaint(); };
+          traceLive();
         }
         function traceLive() {
           var path = document.getElementById("trace-live");
-          if (!path || !path.setAttribute) return;
-          path.setAttribute("d", JLPT.traceMath.dFromPoints(trace.live || []));
+          if (path && path.setAttribute) path.setAttribute("d", JLPT.traceMath.dFromPoints(trace.live || []));
+          var part = document.getElementById("trace-part");
+          if (part && part.setAttribute) part.setAttribute("d", JLPT.traceMath.dFromPoints(trace.part || []));
+          // Сектор текущей черточки в линии-счётчике заполняется за тем же пальцем.
+          // Пока палец не опустился, сектор не трогаем: в разметке он уже стоит либо
+          // пустым, либо на пройденную долю отвергнутой черточки.
+          var seg = document.getElementById("trace-seg-now");
+          if (seg && seg.style && trace.live) {
+            seg.style.width = Math.max(0, Math.min(100, Math.round((trace.frac || 0) * 100))) + "%";
+          }
         }
         /* Точки экрана → единицы сетки иероглифа (viewBox 109×109). Поле квадратное,
            но если браузер оставил поля по бокам — учитываем их, иначе палец «мажет». */
@@ -1567,8 +1655,21 @@
         }
         function traceBegin(boardEl, e) {
           if (trace.finished) return;
-          trace.live = [tracePoint(boardEl, e)];
+          if (trace.cont && trace.live && trace.live.length) {
+            // Доводка: продолжаем начатую черточку, а не рисуем новую.
+            trace.live = trace.live.concat([tracePoint(boardEl, e)]);
+            if (traceGuide !== "none") {
+              trace.frac = JLPT.traceMath.progressOf(q.strokes[trace.at], trace.live).frac;
+            }
+          } else {
+            trace.live = [tracePoint(boardEl, e)];
+            trace.part = null;
+            trace.frac = 0;
+          }
+          trace.cont = false;
           trace.rejected = null;
+          trace.miss = null;
+          trace.canContinue = false;
           trace.show = false;
           traceLive();
           if (e && typeof e.preventDefault === "function") e.preventDefault();
@@ -1579,6 +1680,16 @@
           var last = trace.live[trace.live.length - 1];
           if (Math.abs(last[0] - p[0]) + Math.abs(last[1] - p[1]) < 0.8) return;
           trace.live.push(p);
+          if (traceGuide !== "none") {
+            // Пока палец идёт, показываем пройденную часть эталона и сколько осталось.
+            var prog = JLPT.traceMath.progressOf(q.strokes[trace.at], trace.live);
+            trace.part = prog.part;
+            trace.frac = prog.frac;          // живая заполка сектора текущей черточки
+            var label = document.getElementById("trace-progress");
+            // innerHTML, а не textContent: так надпись обновляется и в том мини-DOM,
+            // который используют некоторые автотесты (у него textContent только читают).
+            if (label) label.innerHTML = "проведено " + Math.round(prog.frac * 100) + "%";
+          }
           traceLive();
           if (e && typeof e.preventDefault === "function") e.preventDefault();
         }
@@ -1622,7 +1733,9 @@
           trace.attempts[index] = (trace.attempts[index] || 0) + 1;
           var prev = trace.results[index];
           var better = !prev || (res.ok && (!prev.ok || res.score > prev.score));
-          if (better) trace.results[index] = { i: index, ok: res.ok, score: res.score };
+          if (better) {
+            trace.results[index] = { i: index, ok: res.ok, score: res.score, unfinished: !!res.unfinished, reach: res.reach || 0 };
+          }
           trace.done = [];
           for (var i = 0; i < q.strokes.length; i++) if (trace.results[i]) trace.done.push(trace.results[i]);
         }
@@ -1631,11 +1744,18 @@
           trace.at = 0; trace.results = {}; trace.attempts = {}; trace.done = [];
           trace.live = null; trace.rejected = null; trace.show = false;
           trace.finished = false; trace.pid = null;
+          trace.part = null; trace.miss = null; trace.partial = null; trace.cont = false; trace.canContinue = false;
+        }
+        // Всё, что относится к текущей черточке: после перехода к следующей не должно
+        // оставаться ни подсветки хвоста, ни начатого рисунка.
+        function traceClearStroke() {
+          trace.live = null; trace.rejected = null; trace.part = null; trace.miss = null;
+          trace.partial = null; trace.cont = false; trace.canContinue = false; trace.show = false;
         }
         function traceSkip() {
           if (trace.finished) return;
           traceRecord(trace.at, { ok: false, score: 0, why: [] });
-          trace.rejected = null;
+          traceClearStroke();
           trace.at++;
           if (trace.at >= q.strokes.length) return traceSummary();
           tracePaint();
@@ -1644,38 +1764,50 @@
         }
         function traceSubmit(points) {
           var ref = q.strokes[trace.at];
-          var res = JLPT.traceMath.scoreStroke(ref, points, trace.at);
+          var res = JLPT.traceMath.scoreStroke(ref, points, trace.at, JLPT.traceStrictnessValue());
           traceRecord(trace.at, res);
+          trace.last = res;
           trace.rejected = res.ok ? null : points;
+          trace.part = null;
+          trace.miss = res.ok ? null : { head: res.missHead || "", tail: res.missTail || "" };
+          // Если черточка просто не доведена, даём возможность дописать её с того же
+          // места, а не начинать заново с кружка с номером.
+          trace.partial = (!res.ok && res.unfinished && !res.reverse) ? points.slice() : null;
+          trace.canContinue = !!trace.partial;
+          var label = document.getElementById("trace-progress");
+          if (label) label.innerHTML = "";
           if (res.ok) {
             JLPT.beep("ok");
             trace.at++;
-            trace.show = false;
+            traceClearStroke();
             if (trace.at >= q.strokes.length) return traceSummary();
             tracePaint();
             var fb = document.getElementById("fb");
             if (fb) fb.innerHTML = explainHtml([{ cls: "right", label: "черточка " + trace.at,
-              html: "верно, точность " + res.score + "% · " + esc(ref.label) }]);
+              html: "верно, точность " + res.score + "% · ведено до конца · " + esc(ref.label) }]);
             return;
           }
           JLPT.beep("no");
           tracePaint();
           var fb2 = document.getElementById("fb");
+          var detail = "совпадение " + res.coverage + "% · доведено до " + res.reach + "% черточки" +
+                       (res.begin < 100 ? " · начато с " + (100 - res.begin) + "% её длины" : "");
           if (fb2) fb2.innerHTML =
-            "<div class='feedback no'>Не засчитано (" + res.score + "%, совпадение " + res.coverage + "%).</div>" +
+            "<div class='feedback no'>Не засчитано (" + res.score + "%, " + detail + ").</div>" +
             explainHtml(res.why.map(function (w, i) {
               return { cls: i ? "why" : "main", html: esc(w) };
             }));
         }
         function traceSummary() {
           trace.finished = true;
-          var total = q.strokes.length, accepted = 0, firstTry = 0, sumScore = 0;
+          var total = q.strokes.length, accepted = 0, firstTry = 0, sumScore = 0, notFinished = 0, skipped = 0;
           for (var i = 0; i < total; i++) {
             var r = trace.results[i];
             if (r && r.ok) {
               accepted++; sumScore += r.score;
               if (trace.attempts[i] === 1) firstTry++;
-            }
+            } else if (r && r.unfinished) notFinished++;
+            else skipped++;
           }
           var avg = accepted ? Math.round(sumScore / accepted) : 0;
           // Иероглиф считается прописанным, если все черточки приняты и большинство
@@ -1687,10 +1819,14 @@
           bestStreak = Math.max(bestStreak, streak);
           JLPT.beep(ok ? "ok" : "no");
           autoSay(q.say);
+          var lvl = JLPT.traceMath.levelOf(JLPT.traceStrictnessValue());
           var lines = buildExplain(q, q.entry, ok).concat([{
             cls: "why", label: "пропись",
             html: "принято " + accepted + " из " + total + " черточек · с первой попытки " + firstTry +
-                  " · средняя точность " + avg + "%"
+                  " · средняя точность " + avg + "%" +
+                  (notFinished ? " · не доведено до конца: " + notFinished : "") +
+                  (skipped ? " · пропущено: " + skipped : "") +
+                  " · строгость: " + lvl.name + " (меняется в настройках тренировки)"
           }]);
           traceShell(
             "<div id='fb'>" +
@@ -1715,7 +1851,12 @@
         mount._flip = null; mount._type = null; mount._answer = null;
         mount._traceStroke = function (points) { traceSubmit(points); };
         mount._traceSkip = traceSkip;
+    mount._traceLive = traceLive;
         mount._traceRestart = function () { traceReset(); tracePaint(); };
+        mount._traceContinue = function () {
+          var cont = document.getElementById("trace-cont");
+          if (cont && cont.onclick) cont.onclick();
+        };
         mount._traceState = trace;
         mount._traceQuestion = q;
         return;

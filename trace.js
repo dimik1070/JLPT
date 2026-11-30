@@ -202,12 +202,17 @@
     var pts = flattenPath(d);
     var bend = bendAmount(pts);
     var shape = SHAPE_NAMES[typeCode || ""] || "";
+    // cum[i] — расстояние от начала черточки до i-й точки: по нему видно, какую
+    // часть черточки человек уже провёл и сколько осталось до конца.
+    var cum = [0];
+    for (var i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i - 1], pts[i]));
     var info = {
       d: d,
       pts: pts,
+      cum: cum,
       start: pts[0],
       end: pts[pts.length - 1],
-      len: polylineLength(pts),
+      len: cum[cum.length - 1],
       dir: directionText(pts),
       curved: bend > 7,
       shape: shape,
@@ -218,6 +223,212 @@
   }
 
   /* -------------------------------------------------- оценка ------------- */
+  /* Насколько строго принимается черточка.
+
+     «Доводить до конца» значит: хвост черточки — последние проценты её длины —
+     обязан быть проведён. reach — до какой доли длины черточки дотянулся рисунок
+     (1 = до самого конца), begin — от какой доли начал (1 = с самого начала).
+     Дополнительно конец рисунка должен оказаться рядом с концом черточки (endTol —
+     во сколько раз шире допуска TOL). */
+  var LEVELS = {
+    soft: {
+      key: "soft", name: "свободная", note: "важно попасть в черточку",
+      coverage: 0.55, reach: 0.0, begin: 0.0, endTol: 2.6, strayMax: 0.5,
+      lenLo: 0.45, lenHi: 2.4, scoreLo: 70, tailCells: 1e9, tailPct: 0, headCells: 1e9, headPct: 0
+    },
+    strict: {
+      key: "strict", name: "строгая", note: "черточку нужно доводить до конца",
+      coverage: 0.78, reach: 0.85, begin: 0.8, endTol: 1.6, strayMax: 0.42,
+      lenLo: 0.55, lenHi: 2.6, scoreLo: 76, tailCells: 2, tailPct: 0.06, headCells: 2, headPct: 0.12
+    },
+    hard: {
+      key: "hard", name: "очень строгая", note: "до конца и строго по линии",
+      coverage: 0.84, reach: 0.94, begin: 0.9, endTol: 1.4, strayMax: 0.35,
+      lenLo: 0.7, lenHi: 2.2, scoreLo: 82, tailCells: 1.2, tailPct: 0.04, headCells: 1.2, headPct: 0.08
+    }
+  };
+  var DEFAULT_LEVEL = "strict";
+  function levelOf(name) { return LEVELS[name] || LEVELS[DEFAULT_LEVEL]; }
+
+  var REF_SAMPLES = 48;    // на сколько отрезков делим эталон при проверке совпадения
+  var USER_SAMPLES = 56;   // и на сколько — то, что провёл человек
+
+  /* Насколько далеко по черточке прошёл палец: каждая точка рисунка проецируется на
+     ломаную KanjiVG в её БЛИЖАЙШЕЕ место, и берётся самое дальнее из этих положений.
+     Важно, что ближайшее: у прямой черточки все её отрезки лежат на одной линии, и
+     простая проекция «на любой отрезок» показала бы, что палец дошёл до конца, даже
+     если он остановился в десяти клетках до него. */
+  function arcRange(ref, userPts) {
+    var pts = ref.pts, cum = ref.cum, n = pts.length;
+    var lo = Infinity, hi = -1, hits = 0;
+    for (var k = 0; k < userPts.length; k++) {
+      var p = userPts[k];
+      var bestD = Infinity, bestS = -1;
+      for (var i = 1; i < n; i++) {
+        var a = pts[i - 1], b = pts[i];
+        var vx = b[0] - a[0], vy = b[1] - a[1];
+        var l2 = vx * vx + vy * vy;
+        if (!l2) continue;
+        var t = clamp(((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2, 0, 1);
+        var d = dist(p, [a[0] + vx * t, a[1] + vy * t]);
+        if (d > TOL) continue;
+        var s = cum[i - 1] + Math.sqrt(l2) * t;
+        // Ближайшая точка ломаной — честное положение пальца на черточке.
+        if (bestD === Infinity || d < bestD - 1e-9 || (Math.abs(d - bestD) < 1e-9 && s < bestS)) { bestD = d; bestS = s; }
+      }
+      if (bestS >= 0 && bestD <= TOL) { hits++; if (bestS < lo) lo = bestS; if (bestS > hi) hi = bestS; }
+    }
+    if (hi < 0) return { hits: 0, lo: 0, hi: 0, len: 0 };
+    return { hits: hits, lo: lo, hi: hi, len: hi - lo };
+  }
+  // Точка эталона на заданном расстоянии от его начала.
+  function pointAtArc(ref, s) {
+    var pts = ref.pts, cum = ref.cum;
+    for (var i = 1; i < pts.length; i++) {
+      if (cum[i] >= s) {
+        var seg = cum[i] - cum[i - 1];
+        var t = seg > 0 ? clamp((s - cum[i - 1]) / seg, 0, 1) : 0;
+        return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t,
+                pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
+      }
+    }
+    return pts[pts.length - 1].slice();
+  }
+  // Часть эталона от s1 до s2 — чтобы на доске нарисовать ровно то, что не дописано.
+  function sliceRef(ref, from, to) {
+    if (to <= from + 0.5) return [];
+    var out = [pointAtArc(ref, from)];
+    for (var i = 0; i < ref.pts.length; i++) {
+      if (ref.cum[i] > from && ref.cum[i] < to) out.push(ref.pts[i]);
+    }
+    out.push(pointAtArc(ref, to));
+    return out;
+  }
+
+  /* Что человек провёл относительно эталона: где начал, куда дотянулся, сколько
+     ушло в сторону. Отдельно от итогового решения — нужно и для живого отчёта на
+     доске, пока палец ещё идёт. */
+  function strokeMetrics(ref, user, refSamples) {
+    var rs = refSamples || resample(ref.pts, REF_SAMPLES);
+    var us = resample(user, USER_SAMPLES);
+    var n = rs.length;
+    var hit = 0;
+    for (var i = 0; i < n; i++) {
+      for (var j = 0; j < us.length; j++) {
+        if (dist(rs[i], us[j]) <= TOL) { hit++; break; }
+      }
+    }
+    var arc = arcRange(ref, us);
+    var coverage = hit / n;
+    var strays = 1 - coveredCount(us, rs, TOL * 2) / us.length;
+    return {
+      refSamples: rs, arc: arc, coverage: coverage, strays: strays,
+      reach: ref.len ? clamp(arc.hi / ref.len, 0, 1) : 0,        // до какой доли длины дотянулся
+      begin: ref.len ? clamp(1 - arc.lo / ref.len, 0, 1) : 0,    // от какой доли начал
+      tailGap: Math.max(0, ref.len - arc.hi),                    // сколько клеток не дописано
+      headGap: Math.max(0, arc.lo),                              // сколько пропущено в начале
+      tailPts: arc.hi < ref.len ? sliceRef(ref, arc.hi, ref.len) : [],
+      headPts: arc.lo > 0.5 ? sliceRef(ref, 0, arc.lo) : []
+    };
+  }
+
+  // Живой отчёт: сколько эталонной черточки уже проведено (для полоски прогресса и
+  // для закрашивания пройденной части). Считается по укрупнённой ломаной — быстро.
+  function progressOf(ref, userPts) {
+    var user = (userPts || []).filter(function (p) { return p && isFinite(p[0]) && isFinite(p[1]); });
+    if (user.length < 2) return { frac: 0, from: 0, to: 0, part: [] };
+    var arc = arcRange(ref, resample(user, 30));
+    var from = arc.lo, to = arc.hi;
+    return { frac: ref.len ? clamp(to / ref.len, 0, 1) : 0, from: from, to: to, part: sliceRef(ref, from, to) };
+  }
+
+  /* Оценка одной проведённой черточки.
+     ref — эталон (strokeOf), userPts — точки пальца или мыши в тех же единицах сетки.
+     level — строгость ("soft" | "strict" | "hard"); по умолчанию строгая: черточку
+     нужно довести до конца. ok — черточка принята; score 0..100; why — что поправить
+     словами; missHead/missTail — d-строки ненаписанных начала и хвоста для доски. */
+  function scoreStroke(ref, userPts, strokeNumber, level) {
+    var L = levelOf(level);
+    var user = (userPts || []).filter(function (p) { return p && isFinite(p[0]) && isFinite(p[1]); });
+    if (user.length < 2) {
+      return { ok: false, score: 0, coverage: 0, reach: 0, begin: 0, level: L.key, tailGap: 0, headGap: 0,
+               missHead: "", missTail: "", why: ["Нужно провести черточку, а не поставить точку."] };
+    }
+    var uLen = polylineLength(user);
+    var m = strokeMetrics(ref, user);
+    var coverage = m.coverage, reach = m.reach, begin = m.begin, strays = m.strays;
+    var startDist = dist(user[0], ref.start);
+    var endDist = dist(user[user.length - 1], ref.end);
+    var startScore = clamp(1 - startDist / (2.2 * TOL), 0, 1);
+    var endScore = clamp(1 - endDist / (2.2 * TOL), 0, 1);
+    var reverse = coverage > 0.45 && dist(user[0], ref.end) + 4 < startDist;
+    var tooShort = uLen < 0.45 * ref.len;
+    // «Слишком длинно» — про лишние петли, а промер начинается с 12 клеток: короткая
+    // черточка (丶, 、) от дрожи руки и так выходит длиннее самой себя в несколько раз.
+    var longBase = Math.max(ref.len, 12);
+    var tooLong = uLen > 2.4 * longBase;
+    var short = uLen < L.lenLo * ref.len, long = uLen > L.lenHi * longBase;
+    // Короткие черточки (丶, 、, маленькие крючки) бывают длиной 5–8 клеток сетки,
+    // поэтому порог «не точка, а черточка» берём пропорционально самой черточке.
+    var minLen = Math.min(9, ref.len * 0.6);
+    // Сколько осталось не дописанным: для длинной черточки — последние проценты её
+    // длины, для короткой — несколько клеток (иначе крючок в 6 клеток невозможно
+    // было бы «довести» в принципе).
+    var tailAllowed = L.tailCells + L.tailPct * ref.len;
+    var headAllowed = L.headCells + L.headPct * ref.len;
+    var unfinished = m.tailGap > tailAllowed + 0.5;
+    var unstarted = m.headGap > headAllowed + 0.5;
+    var endFar = endDist > L.endTol * TOL;
+    var tailGap = Math.round(m.tailGap), headGap = Math.round(m.headGap);
+
+    var score = 100 * (0.34 * coverage + 0.09 * startScore + 0.11 * endScore +
+                       0.11 * (1 - strays) + 0.25 * reach + 0.10 * begin -
+                       (tooLong ? 0.08 : 0) - (reverse ? 0.14 : 0));
+    score = Math.max(0, Math.min(100, Math.round(score)));
+    var ok = score >= L.scoreLo && coverage >= L.coverage && !reverse && !tooShort &&
+             !short && !long && !unfinished && !unstarted && !endFar &&
+             strays <= L.strayMax && uLen >= minLen;
+
+    var why = [];
+    var where = strokeNumber === undefined ? "" : "сейчас нужна " + ordinal(strokeNumber) + " черточка (" + ref.label + ")";
+    if (reverse) {
+      why.push("Черточка «" + ref.dir + "» ведётся в другую сторону: начинайте там, где она начинается.");
+    } else if (coverage < L.coverage && where) {
+      why.push("Рисунок не совпал: " + where + ".");
+    }
+    if (unstarted) {
+      why.push("Черточка начата не с начала: пропущено ~" + headGap + " клеток в начале — ставьте палец на кружок с номером.");
+    }
+    if (unfinished) {
+      var fromPt = m.tailPts[0] || ref.end;
+      why.push("Черточка не доведена до конца: не хватает ~" + tailGap + " клеток — ведите её дальше " +
+               sideText(fromPt, ref.end) + " до конца черточки.");
+    } else if (endFar) {
+      why.push("Палец оторвался слишком далеко от конца черточки: дотяните ещё ~" +
+               Math.round(endDist) + " клеток (" + sideText(user[user.length - 1], ref.end) + ").");
+    } else if (endDist > TOL * 1.2 && L.key !== "soft") {
+      why.push("Конец черточки чуть не достигнут: точите там, где " + sideText(user[user.length - 1], ref.end) + ".");
+    }
+    if (tooShort && !unfinished) why.push("Черточка оборвана: ведите её целиком (" + ref.label + ").");
+    if (short && !tooShort && !unfinished && !unstarted && L.key !== "soft") why.push("Рисунок короче черточки: ведите её от начала до конца (" + ref.label + ").");
+    if (long) why.push("Рисунок длиннее черточки: ведите одним движением по направляющей, без лишних петель.");
+    if (strays > L.strayMax) why.push("Часть рисунка ушла в сторону от черточки — ведите по направляющей.");
+    if (ok && !why.length) why.push("Черточка «" + ref.label + "» ведена верно, от начала до конца.");
+    return {
+      ok: ok, score: score, coverage: Math.round(coverage * 100), strays: Math.round(strays * 100),
+      reach: Math.round(reach * 100), begin: Math.round(begin * 100), level: L.key,
+      unfinished: unfinished, unstarted: unstarted, endFar: endFar,
+      tailGap: tailGap, headGap: headGap,
+      // Подсветка ненаписанного возвращается только когда она действительно нужна:
+      // принята черточка или нет — решает уровень строгости, а не наличие остатка.
+      missHead: m.headGap > headAllowed && m.headPts.length > 1 ? dFromPoints(m.headPts) : "",
+      missTail: m.tailGap > tailAllowed && m.tailPts.length > 1 ? dFromPoints(m.tailPts) : "",
+      startDist: Math.round(startDist), endDist: Math.round(endDist), reverse: reverse,
+      tooShort: tooShort, length: Math.round(uLen), why: why
+    };
+  }
+
+  // Ломаная → равные по длине отрезки: так рисунок и эталон сравниваются по точкам.
   function resample(pts, count) {
     if (pts.length < 2) return pts.map(function (p) { return [p[0], p[1]]; });
     var total = polylineLength(pts);
@@ -261,52 +472,6 @@
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function ordinal(n) { return (n + 1) + "-я"; }
 
-  /* Оценка одной проведённой черточки.
-     ref — эталон (strokeOf), userPts — точки пальца или мыши в тех же единицах сетки.
-     ok — черточка принята; score 0..100; why — что поправить словами. */
-  function scoreStroke(ref, userPts, strokeNumber) {
-    var user = (userPts || []).filter(function (p) { return p && isFinite(p[0]) && isFinite(p[1]); });
-    if (user.length < 2) {
-      return { ok: false, score: 0, coverage: 0, why: ["Нужно провести черточку, а не поставить точку."] };
-    }
-    var uLen = polylineLength(user);
-    var refSamples = resample(ref.pts, 40);
-    var userSamples = resample(user, 48);
-    var coverage = coveredCount(refSamples, userSamples, TOL) / refSamples.length;
-    var strays = 1 - coveredCount(userSamples, refSamples, TOL * 2) / userSamples.length;
-    var startDist = dist(user[0], ref.start);
-    var endDist = dist(user[user.length - 1], ref.end);
-    var startScore = clamp(1 - startDist / (2.2 * TOL), 0, 1);
-    var endScore = clamp(1 - endDist / (2.2 * TOL), 0, 1);
-    var reverse = coverage > 0.45 && dist(user[0], ref.end) + 4 < startDist;
-    var tooShort = uLen < 0.45 * ref.len;
-    var tooLong = uLen > 2.4 * ref.len;
-    // Короткие черточки (丶, 、, маленькие крючки) бывают длиной 5–8 клеток сетки,
-    // поэтому порог «не точка, а черточка» берём пропорционально самой черточке.
-    var minLen = Math.min(9, ref.len * 0.6);
-
-    var score = 100 * (0.55 * coverage + 0.16 * startScore + 0.14 * endScore +
-                       0.15 * (1 - strays) - (tooLong ? 0.08 : 0) - (reverse ? 0.14 : 0));
-    score = Math.max(0, Math.min(100, Math.round(score)));
-    var ok = score >= 70 && coverage >= 0.55 && !reverse && !tooShort && uLen >= minLen;
-
-    var why = [];
-    var where = strokeNumber === undefined ? "" : "сейчас нужна " + ordinal(strokeNumber) + " черточка (" + ref.label + ")";
-    if (reverse) {
-      why.push("Черточка «" + ref.dir + "» ведётся в другую сторону: начинайте там, где она начинается.");
-    } else if (coverage < 0.55 && where) {
-      why.push("Рисунок не совпал: " + where + ".");
-    }
-    if (startDist > TOL * 1.2) why.push("Начинайте черточку " + sideText(user[0], ref.start) + ".");
-    if (endDist > TOL * 1.2) why.push("Доведите черточку до конца — она кончается " + sideText(user[user.length - 1], ref.end) + ".");
-    if (tooShort) why.push("Черточка оборвалась на середине: ведите её целиком (" + ref.label + ").");
-    if (strays > 0.35) why.push("Часть рисунка ушла в сторону от черточки — ведите по направляющей.");
-    if (ok && !why.length) why.push("Черточка «" + ref.label + "» ведена верно.");
-    return { ok: ok, score: score, coverage: Math.round(coverage * 100), strays: Math.round(strays * 100),
-             startDist: Math.round(startDist), endDist: Math.round(endDist), reverse: reverse,
-             tooShort: tooShort, length: Math.round(uLen), why: why };
-  }
-
   /* --------------------------------------------------- доска ------------- */
   function dFromPoints(pts) {
     if (!pts.length) return "";
@@ -332,9 +497,12 @@
   }
 
   /* Разметка доски. st: { at — номер текущей черточки, done — [{i, ok, score}],
-     live — точки текущего движения, rejected — отвергнутый рисунок, show — показать эталон. */
+     live — точки текущего движения, rejected — отвергнутый рисунок, part — уже
+     проведённая часть нужной черточки, miss — {head, tail} не дописанные концы,
+     show — показать эталон. */
   function board(q, st, guide) {
     var strokes = q.strokes;
+    var now = strokes[st.at];
     var ghost = "";
     if (guide === "ghost") {
       ghost = "<g class='trace-ghost'>" + strokes.map(function (s) {
@@ -345,36 +513,60 @@
       return "<path d='" + strokes[r.i].d + "'/>";
     }).join("") + "</g>";
     var wrong = st.rejected ? "<path class='trace-wrong' d='" + dFromPoints(st.rejected) + "'/>" : "";
-    var guideNow = "";
-    if (guide !== "none" && strokes[st.at]) guideNow = "<path class='trace-guide' d='" + strokes[st.at].d + "'/>";
-    var show = st.show && strokes[st.at] ? "<path class='trace-show' d='" + strokes[st.at].d + "'/>" : "";
-    var marks = "";
-    if (guide !== "none" && strokes[st.at]) marks = numberMark(strokes[st.at], st.at);
+    var miss = "";
+    if (st.miss) {
+      if (st.miss.head) miss += "<path class='trace-miss-head' d='" + st.miss.head + "'/>";
+      if (st.miss.tail) miss += "<path class='trace-miss-tail' d='" + st.miss.tail + "'/>";
+    }
+    var guideNow = "", marks = "", part = "";
+    if (guide !== "none" && now) {
+      guideNow = "<path class='trace-guide' d='" + now.d + "'/>";
+      // Пройденная часть черточки закрашивается отдельно: сразу видно, сколько ещё осталось.
+      part = "<path class='trace-part' id='trace-part' d='" + dFromPoints(st.part || []) + "'/>";
+      marks = numberMark(now, st.at);
+    }
+    var show = st.show && now ? "<path class='trace-show' d='" + now.d + "'/>" : "";
     // Слой живого рисунка есть всегда: тренажёр дописывает ему d на каждом движении
     // пальца, не перерисовывая всю доску.
     var live = "<path class='trace-live' id='trace-live' d='" + dFromPoints(st.live || []) + "'/>";
     return "<svg class='trace-board' id='trace-board' viewBox='0 0 109 109' role='img' " +
       "aria-label='доска для прописи иероглифа " + JLPT.esc(q.char) + "'>" +
-      gridHtml() + ghost + accepted + guideNow + show + live + wrong + marks + "</svg>";
+      gridHtml() + ghost + accepted + guideNow + show + part + live + wrong + miss + marks + "</svg>";
   }
 
-  // Строка-счётчик черточек: какие уже проведены, какая сейчас.
-  function strokeChips(q, st) {
-    return q.strokes.map(function (s, i) {
+  /* Счётчик прогресса — одна линия без номеров: сколько черточек, столько секторов,
+     один сектор = одна черточка. Проведённая черточка закрашивает сектор целиком,
+     отвергнутая — ровно на ту долю эталона, которую успели пройти, а текущая
+     заполняется живьём, пока палец идёт по черточке. */
+  function strokeBar(q, st) {
+    var total = q.strokes.length;
+    var doneCount = (st.done || []).filter(function (r) { return r.ok; }).length;
+    var segs = q.strokes.map(function (s, i) {
       var rec = (st.done || []).filter(function (r) { return r.i === i; })[0];
-      var cls = rec ? (rec.ok ? "ok" : "no") : (i === st.at ? "now" : "todo");
-      return "<span class='trace-stroke " + cls + "'>" + (i + 1) + (rec ? (rec.ok ? " ✓" : " ✗") : "") + "</span>";
+      var cls = "trace-seg", pct = 0;
+      if (rec && rec.ok) { cls += " done"; pct = 100; }
+      else if (rec) { cls += " bad"; pct = clamp(Math.round(rec.reach || 0), 10, 92); }
+      else { cls += " todo"; }
+      var current = (i === st.at && !st.finished);
+      if (current) cls += " now";
+      return "<i class='" + cls + "'>" +
+        "<b" + (current ? " id='trace-seg-now'" : "") + " style='width:" + pct + "%'></b></i>";
     }).join("");
+    return "<span class='trace-bar' role='progressbar' aria-valuemin='0' aria-valuemax='" + total +
+      "' aria-valuenow='" + doneCount + "' aria-label='проведено " + doneCount + " черточек из " + total + "'>" +
+      segs + "</span>";
   }
 
   JLPT.traceMath = {
     grid: GRID, tol: TOL,
     flattenPath: flattenPath, strokeOf: strokeOf, resample: resample,
     scoreStroke: scoreStroke, dFromPoints: dFromPoints, polylineLength: polylineLength,
-    directionText: directionText, sideText: sideText
+    directionText: directionText, sideText: sideText,
+    levels: LEVELS, levelOf: levelOf, defaultLevel: DEFAULT_LEVEL,
+    progressOf: progressOf, strokeMetrics: strokeMetrics
   };
   JLPT.traceBoard = board;
-  JLPT.traceChips = strokeChips;
+  JLPT.traceBar = strokeBar;
 
   /* Статичная картинка порядка черточек (для карточки иероглифа): все черточки
      и номер у начала каждой — по нему видно, с какой черточки начинают писать. */

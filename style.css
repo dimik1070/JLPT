@@ -747,18 +747,41 @@ section.playing .mini-grid { display: none; }
 }
 
 /* ---------- пропись иероглифа: доска для пальца и мыши ---------- */
+/* Что именно прописываем: перевод и чтения иероглифа держим над доской — без этого
+   непонятно, какой знак человек ведёт, и чтение можно послушать тут же. Сам знак не
+   повторяем: он и так на доске. */
+.trace-kanji {
+  display: flex; align-items: center; gap: 12px; margin-top: 10px;
+  border: 1px solid var(--line); border-radius: 14px; background: #fbf9ff; padding: 8px 12px;
+}
+.trace-kanji-body { display: grid; gap: 3px; min-width: 0; }
+.trace-kanji-ru { font-size: 15px; font-weight: 700; }
+.trace-kanji .say { margin-left: auto; flex: 0 0 auto; }
 .trace-wrap { margin-top: 12px; }
-.trace-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+/* Счётчик черточек и живая шкала — под доской: рука смотрит на иероглиф, а не на
+   строку сверху, и доска от этого не съезжает. */
+.trace-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
 .trace-now { font-size: 15px; font-weight: 700; }
 .trace-shape { font-size: 13px; color: #6b6e7d; }
-.trace-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.trace-stroke {
-  min-width: 28px; text-align: center; font-size: 12px; padding: 5px 9px;
-  border-radius: 999px; border: 1px solid var(--line); background: #fff; color: #6b6e7d;
+/* Счётчик прогресса — одна линия без номеров: сектор = одна черточка. Сектор
+   заполняется по мере того, как черточка проводится; ширина линии постоянна, поэтому
+   счётчик ничего не двигает. */
+.trace-bar {
+  flex: 1 1 100%; display: flex; gap: 4px; align-items: stretch;
+  height: 12px; max-width: 460px;
 }
-.trace-stroke.now { border-color: var(--violet); color: var(--violet); background: #f2edff; font-weight: 700; }
-.trace-stroke.ok { border-color: #b7e3cd; background: #e4f8ef; color: #146c53; }
-.trace-stroke.no { border-color: #f2c6ce; background: #ffe9ec; color: #a12234; }
+.trace-seg {
+  flex: 1 1 0; min-width: 6px; height: 100%; overflow: hidden;
+  background: #fff; border: 1px solid var(--line); border-radius: 4px;
+}
+.trace-seg > b { display: block; height: 100%; background: #cfcadb; }
+.trace-seg.done { border-color: #b7e3cd; }
+.trace-seg.done > b { background: var(--matcha); }
+.trace-seg.bad { border-color: #f2c6ce; }
+.trace-seg.bad > b { background: #e2637c; }
+/* Текущий сектор остаётся выделенным и после отказа: по нему видно, на чём остановились. */
+.trace-seg.now { border-color: var(--violet); box-shadow: 0 0 0 2px rgba(124, 92, 255, .18); }
+.trace-seg.now > b { background: var(--violet); }
 
 /* Квадратная клетка: рисуем по всей доске, поэтому дочерним элементам
    pointer-events выключен — палец ловит сама доска, а не тонкие линии. */
@@ -779,7 +802,32 @@ section.playing .mini-grid { display: none; }
 .trace-done path { fill: none; stroke: var(--ink-2); stroke-width: 7.5; stroke-linecap: round; stroke-linejoin: round; }
 .trace-num circle { fill: var(--violet); }
 .trace-num text { fill: #fff; font-size: 15px; font-weight: 700; text-anchor: middle; }
-.trace-foot { margin-top: 10px; font-size: 13px; color: #6b6e7d; text-align: center; }
+/* Строгая пропись: пройдённая часть черточки — зелёный ореол под линией пальца
+   (когда палец идёт точно по эталону он прячется под ней, когда мимо — видно, что
+   эталон в этом месте уже пройден), а то, что осталось незаписанным, подсвечивается
+   пунктиром. */
+.trace-part { fill: none; stroke: var(--matcha); stroke-width: 13; stroke-linecap: round; stroke-linejoin: round; opacity: .38; }
+.trace-miss-tail { fill: none; stroke: var(--danger); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 5 4; opacity: .55; }
+.trace-miss-head { fill: none; stroke: #e08a2e; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 5 4; opacity: .55; }
+/* Счётчик «проведено N%» меняется прямо во время движения пальца. Место под него
+   держим заранее — и по ширине, и по высоте: иначе строка статуса растягивается,
+   доска подсказывается вниз и кажется, что иероглиф трясётся. */
+.trace-progress {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 132px; min-height: 24px; height: 24px; line-height: 18px;
+  white-space: nowrap; font-size: 12px; font-weight: 700; color: #146c53; background: #e4f8ef;
+  border: 1px solid #b7e3cd; border-radius: 999px; padding: 3px 9px;
+}
+.trace-progress:empty { visibility: hidden; }
+/* Пояснение про одно движение нужно не каждый раз — оно за маленькой кнопкой. */
+.trace-help { margin-top: 10px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.trace-help-btn {
+  width: 22px; height: 22px; padding: 0; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: #fff; color: #6a52b8;
+  font-size: 12px; font-weight: 800; font-style: italic; line-height: 1;
+}
+.trace-help-btn:hover { border-color: var(--violet); background: #faf7ff; }
+.trace-foot { font-size: 13px; color: #6b6e7d; text-align: center; max-width: 520px; }
 .trace-actions { margin-top: 12px; justify-content: center; }
 
 /* Превью порядка черточек в карточке иероглифа */
@@ -796,7 +844,9 @@ section.playing .mini-grid { display: none; }
 @media (max-width: 520px) {
   .trace-board { width: 100%; }
   .trace-status { gap: 6px; }
-  .trace-chips { width: 100%; }
+  .trace-bar { gap: 3px; max-width: none; }
+  .trace-kanji { gap: 9px; padding: 7px 10px; }
+  .trace-kanji-ru { font-size: 14px; }
   .trace-actions .btn { flex: 1 1 auto; font-size: 13px; padding: 9px 10px; }
   .trace-foot { font-size: 12px; }
 }

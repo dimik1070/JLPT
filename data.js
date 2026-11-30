@@ -231,14 +231,24 @@
     return audioPromise;
   }
 
-  const partCache = {};
+  // Пакеты озвучки держим в памяти только последние несколько: вся озвучка весит больше
+  // ста мегабайт, и хранить их все разом телефону ни к чему.
+  const partCache = new Map();
+  const PART_CACHE_MAX = 3;
   function partBuffer(index) {
-    if (partCache[index]) return partCache[index];
-    partCache[index] = fetch(dataUrl(audioMeta.parts[index].file)).then(function (r) {
+    const hit = partCache.get(index);
+    if (hit) { partCache.delete(index); partCache.set(index, hit); return hit; }
+    const pending = fetch(dataUrl(audioMeta.parts[index].file)).then(function (r) {
       if (!r.ok) throw new Error("http " + r.status);
       return r.arrayBuffer();
-    }).catch(function (e) { delete partCache[index]; throw e; });
-    return partCache[index];
+    }).catch(function (e) { partCache.delete(index); throw e; });
+    partCache.set(index, pending);
+    while (partCache.size > PART_CACHE_MAX) {
+      const oldest = partCache.keys().next().value;
+      if (oldest === index) break;
+      partCache.delete(oldest);
+    }
+    return pending;
   }
 
   let player = null;

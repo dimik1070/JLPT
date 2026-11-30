@@ -877,9 +877,23 @@
   /* ------------------------------------------------- train page --------- */
   var trainSel = { scope: "vocab", mode: "flash", level: "", count: 20, focus: "mix", kind: "all" };
   /* Подсказки в прописи иероглифов (режим «Пропись иероглифа»): образец — весь
-     иероглиф, черточка — только нужная сейчас, по памяти — пустая клетка. */
+     иероглиф, черточка — только нужная сейчас, по памяти — пустая клетка.
+     Строгость решает, засчитывать ли черточку, оборванную на середине: строгая
+     требует довести её до конца, очень строгая — ещё и почти точно по линии. */
   var TRACE_GUIDES = [["ghost", "образец целиком"], ["next", "только черточка"], ["none", "по памяти"]];
-  var traceGuide = "ghost";
+  var TRACE_STRICT = [["soft", "свободная"], ["strict", "строгая"], ["hard", "очень строгая"]];
+  function savedSetting(name, fallback) {
+    var st = (JLPT.store && JLPT.store.state && JLPT.store.state.settings) || {};
+    return st[name] || fallback;
+  }
+  var traceGuide = savedSetting("traceGuide", "ghost");
+  var traceStrict = savedSetting("traceStrict", "strict");
+  function rememberTrace() {
+    if (!JLPT.store || !JLPT.store.state) return;
+    JLPT.store.state.settings.traceGuide = traceGuide;
+    JLPT.store.state.settings.traceStrict = traceStrict;
+    JLPT.store.save();
+  }
 
   // Тесты отличаются от тренировки: счёт идёт на точность, а не на интервальное
   // повторение (train.js при test=true не обновляет карточки памяти).
@@ -935,7 +949,12 @@
           ? group("подсказки в прописи", chips("g", TRACE_GUIDES, traceGuide) +
               "<p class='hint'>Для режима «Пропись иероглифа»: «образец целиком» — весь иероглиф виден серым, " +
               "«только черточка» — на доске подсказана та черточка, которую нужно вести сейчас, " +
-              "«по памяти» — пустая клетка. Порядок черточек проверяется по KanjiVG.</p>")
+              "«по памяти» — пустая клетка. Порядок черточек проверяется по KanjiVG.</p>") +
+            group("строгость прописи", chips("t", TRACE_STRICT, traceStrict) +
+              "<p class='hint'>«строгая» (так по умолчанию) не засчитывает черточку, оборванную на середине: " +
+              "её нужно довести до кружка в конце, непройденный хвост подсвечивается на доске. " +
+              "«свободная» принимает черточку, если вы попали в неё, «очень строгая» требует вести " +
+              "почти по самой линии. Выбор сохраняется.</p>")
           : "") +
         group("как это работает",
           "<p class='hint'>В тренировке ответы попадают в интервальную очередь: то, что вы путаете, " +
@@ -1008,7 +1027,17 @@
       b.onclick = function () {
         traceGuide = b.getAttribute("data-g");
         if (JLPT.setTraceGuide) JLPT.setTraceGuide(traceGuide);
+        rememberTrace();
         Array.prototype.forEach.call(document.querySelectorAll("[data-g]"), function (x) { x.classList.toggle("active", x === b); });
+      };
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-t]"), function (b) {
+      b.onclick = function () {
+        traceStrict = b.getAttribute("data-t");
+        if (JLPT.setTraceStrictness) traceStrict = JLPT.setTraceStrictness(traceStrict);
+        rememberTrace();
+        Array.prototype.forEach.call(document.querySelectorAll("[data-t]"), function (x) { x.classList.toggle("active", x === b); });
       };
     });
 
@@ -1021,6 +1050,7 @@
     function startTraining(modeId) {
       trainSel.mode = modeId;
       if (JLPT.setTraceGuide) JLPT.setTraceGuide(traceGuide);   // режим «Пропись иероглифа»
+      if (JLPT.setTraceStrictness) traceStrict = JLPT.setTraceStrictness(traceStrict);
       var meta = modeMeta(modeId);
       var mount = document.getElementById("trainer");
       // игра — первым блоком под шапкой: режимы и настройки на время захода скрыты
