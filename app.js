@@ -119,6 +119,10 @@
         "<div class='row sb-actions'>" +
           "<a class='btn pink mini' href='#/train?scope=" + o.scope + "&level=" + esc(g.mapLevel || "") +
             "&keys=" + encodeURIComponent(items.map(o.keyOf).join(",")) + "'>🎯 Тренажёр этой остановки</a>" +
+          (o.scope === "kanji"
+            ? "<a class='btn violet mini' href='#/train?scope=kanji&mode=kanji-trace&level=" + esc(g.mapLevel || "") +
+              "&keys=" + encodeURIComponent(items.map(o.keyOf).join(",")) + "'>✍️ Пропись этой остановки</a>"
+            : "") +
           "<a class='btn ghost mini' href='#/journey?stop=" + encodeURIComponent(g.id) + "'>🧭 Остановка на карте пути</a>" +
         "</div>";
       var more = shown < items.length
@@ -250,7 +254,9 @@
       "</div>" +
       "<div class='mean' style='margin-top:8px'>" + esc(k.ru) + "</div>" +
       "</a>" +
-      (say ? "<div class='say-chips'>" + say + "</div>" : "") +
+      "<div class='say-chips'>" + say +
+        "<a class='btn violet mini' href='#/train?scope=kanji&mode=kanji-trace&keys=" +
+        encodeURIComponent(k.char) + "'>✍️ прописать</a></div>" +
       "</div>";
   }
 
@@ -676,9 +682,30 @@
     });
   }
 
+  /* Порядок черточек в карточке иероглифа: картинка с номерами у начала каждой
+     черточки и ссылка «прописать» — тот же порядок, что в тренажёре прописи. */
+  function strokePreviewBlock(k) {
+    if (!JLPT.tracePreview) return "";
+    var strokes = JLPT.traceStrokes ? JLPT.traceStrokes(k.char) : null;
+    if (!strokes || !strokes.length) return "";
+    var order = strokes.map(function (s, i) { return (i + 1) + " " + s.label; }).join(" · ");
+    var counted = k.strokes && k.strokes !== strokes.length
+      ? " в базе " + k.strokes + " черточек, по KanjiVG " + strokes.length
+      : strokes.length + " черточек";
+    return "<div class='kanji-strokes'>" +
+      "<div class='ks-head'><b>Порядок черточек</b><span>" + esc(counted) + "</span>" +
+      "<a class='btn violet mini' href='#/train?scope=kanji&mode=kanji-trace&keys=" +
+        encodeURIComponent(k.char) + "'>✍️ Прописать пальцем или мышью</a></div>" +
+      "<p class='sub prompt-sub'>" + esc(order) + "</p>" +
+      JLPT.tracePreview(k.char) +
+      "<p class='sub prompt-sub'>Порядок черточек: KanjiVG © Ulrich Apel, CC BY-SA 3.0</p>" +
+      "</div>";
+  }
+
   function pageKanjiChar(ch) {
     setHTML(appEl, "<div class='empty'>Загрузка…</div>");
-    JLPT.kanji().then(function (all) {
+    Promise.all([JLPT.kanji(), JLPT.strokes ? JLPT.strokes() : Promise.resolve(null)]).then(function (res) {
+      var all = res[0];
       var k = all.filter(function (x) { return x.char === ch; })[0];
       if (!k) { setHTML(appEl, "<div class='empty'>Иероглиф «" + esc(ch) + "» не найден в базе.</div>"); return; }
       var words = k.words || [];
@@ -708,6 +735,7 @@
                 return sayChip(s.t, s.r === "on" ? "オン" : "クン");
               }).join("") + "</div></div>"
             : "") +
+        strokePreviewBlock(k) +
         "</div>" +
         "<h2 class='section' style='margin-top:26px'>Слова с этим иероглифом</h2>" +
         "<div class='grid cols-2'>" + words.map(function (w) {
@@ -848,6 +876,10 @@
 
   /* ------------------------------------------------- train page --------- */
   var trainSel = { scope: "vocab", mode: "flash", level: "", count: 20, focus: "mix", kind: "all" };
+  /* Подсказки в прописи иероглифов (режим «Пропись иероглифа»): образец — весь
+     иероглиф, черточка — только нужная сейчас, по памяти — пустая клетка. */
+  var TRACE_GUIDES = [["ghost", "образец целиком"], ["next", "только черточка"], ["none", "по памяти"]];
+  var traceGuide = "ghost";
 
   // Тесты отличаются от тренировки: счёт идёт на точность, а не на интервальное
   // повторение (train.js при test=true не обновляет карточки памяти).
@@ -899,6 +931,12 @@
         group("уровень", chips("l", LEVELS, trainSel.level)) +
         group("какие карточки", chips("f", FOCUSES, trainSel.focus)) +
         group("вопросов за заход", chips("c", COUNTS, trainSel.count)) +
+        (trainSel.scope === "kanji"
+          ? group("подсказки в прописи", chips("g", TRACE_GUIDES, traceGuide) +
+              "<p class='hint'>Для режима «Пропись иероглифа»: «образец целиком» — весь иероглиф виден серым, " +
+              "«только черточка» — на доске подсказана та черточка, которую нужно вести сейчас, " +
+              "«по памяти» — пустая клетка. Порядок черточек проверяется по KanjiVG.</p>")
+          : "") +
         group("как это работает",
           "<p class='hint'>В тренировке ответы попадают в интервальную очередь: то, что вы путаете, " +
           "возвращается чаще. Тест идёт на точность и со звуком ответа. После любого ответа показывается " +
@@ -966,6 +1004,14 @@
       };
     });
 
+    Array.prototype.forEach.call(document.querySelectorAll("[data-g]"), function (b) {
+      b.onclick = function () {
+        traceGuide = b.getAttribute("data-g");
+        if (JLPT.setTraceGuide) JLPT.setTraceGuide(traceGuide);
+        Array.prototype.forEach.call(document.querySelectorAll("[data-g]"), function (x) { x.classList.toggle("active", x === b); });
+      };
+    });
+
     if (trainSel.keys && trainSel.keys.length) startTraining(trainSel.mode || "flash");
     function modeMeta(modeId) {
       var found = null;
@@ -974,6 +1020,7 @@
     }
     function startTraining(modeId) {
       trainSel.mode = modeId;
+      if (JLPT.setTraceGuide) JLPT.setTraceGuide(traceGuide);   // режим «Пропись иероглифа»
       var meta = modeMeta(modeId);
       var mount = document.getElementById("trainer");
       // игра — первым блоком под шапкой: режимы и настройки на время захода скрыты

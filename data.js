@@ -64,6 +64,33 @@
     return loadChunk("journeymaps").catch(function () { return null; });
   };
 
+  /* Порядок черточек иероглифов (геометрия KanjiVG, чанк data/strokes.js). Нужен
+     режиму «Пропись иероглифа» и превью порядка черточек в карточках кандзи. */
+  let strokesData = null, strokesPromise = null;
+  JLPT.strokes = function () {
+    if (strokesData) return Promise.resolve(strokesData);
+    if (!strokesPromise) {
+      strokesPromise = loadChunk("strokes").then(function (data) {
+        strokesData = data || null;
+        strokesPromise = null;
+        return strokesData;
+      }).catch(function () {
+        strokesData = null;
+        strokesPromise = null;
+        return null;
+      });
+    }
+    return strokesPromise;
+  };
+  // Быстрый доступ, когда чанк уже загружен (тренажёр грузит его до начала захода).
+  JLPT.strokePaths = function (char) {
+    if (!strokesData || !strokesData.glyphs) return null;
+    return strokesData.glyphs[char] || null;
+  };
+  JLPT.strokeLicense = function () {
+    return (strokesData && strokesData.license) || "";
+  };
+
   /* Подсказки и пояснения к материалам (для тренажёра и тестов): часть речи, пример в
      предложении, другие чтения/записи, радикалы иероглифов. Отдельный чанк — чтобы не
      утяжелять словари там, где подсказки не нужны. */

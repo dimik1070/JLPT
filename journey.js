@@ -415,6 +415,10 @@
         gate +
         "<div class='row' style='margin-top:14px'>" +
           "<button class='btn violet' id='stop-all'>Пройти остановку целиком</button>" +
+          (current.kanjiChars && current.kanjiChars.length
+            ? "<a class='btn ghost' href='#/train?scope=kanji&mode=kanji-trace&level=" + esc(map.level || "") +
+              "&keys=" + encodeURIComponent(current.kanjiChars.join(",")) + "'>✍️ Прописать иероглифы остановки</a>"
+            : "") +
           "<button class='btn ghost' id='stop-reset'>Сбросить прогресс остановки</button>" +
         "</div>" +
         "<h3 style='margin-top:18px'>Мини-игры остановки</h3>" +

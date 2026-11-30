@@ -746,6 +746,61 @@ section.playing .mini-grid { display: none; }
   }
 }
 
+/* ---------- пропись иероглифа: доска для пальца и мыши ---------- */
+.trace-wrap { margin-top: 12px; }
+.trace-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.trace-now { font-size: 15px; font-weight: 700; }
+.trace-shape { font-size: 13px; color: #6b6e7d; }
+.trace-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.trace-stroke {
+  min-width: 28px; text-align: center; font-size: 12px; padding: 5px 9px;
+  border-radius: 999px; border: 1px solid var(--line); background: #fff; color: #6b6e7d;
+}
+.trace-stroke.now { border-color: var(--violet); color: var(--violet); background: #f2edff; font-weight: 700; }
+.trace-stroke.ok { border-color: #b7e3cd; background: #e4f8ef; color: #146c53; }
+.trace-stroke.no { border-color: #f2c6ce; background: #ffe9ec; color: #a12234; }
+
+/* Квадратная клетка: рисуем по всей доске, поэтому дочерним элементам
+   pointer-events выключен — палец ловит сама доска, а не тонкие линии. */
+.trace-board {
+  display: block; width: min(360px, 100%); aspect-ratio: 1 / 1; margin: 0 auto;
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); touch-action: none; cursor: crosshair;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.trace-board > * { pointer-events: none; }
+.trace-grid .frame { fill: none; stroke: rgba(20, 22, 31, .16); stroke-width: 1.4; }
+.trace-grid .mid { fill: none; stroke: rgba(124, 92, 255, .2); stroke-width: .8; stroke-dasharray: 3 3; }
+.trace-ghost path { fill: none; stroke: rgba(20, 22, 31, .13); stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; }
+.trace-guide { fill: none; stroke: rgba(124, 92, 255, .5); stroke-width: 8; stroke-linecap: round; stroke-dasharray: 6 5; }
+.trace-show { fill: none; stroke: var(--matcha); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.trace-live { fill: none; stroke: var(--ink); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.trace-wrong { fill: none; stroke: var(--danger); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+.trace-done path { fill: none; stroke: var(--ink-2); stroke-width: 7.5; stroke-linecap: round; stroke-linejoin: round; }
+.trace-num circle { fill: var(--violet); }
+.trace-num text { fill: #fff; font-size: 15px; font-weight: 700; text-anchor: middle; }
+.trace-foot { margin-top: 10px; font-size: 13px; color: #6b6e7d; text-align: center; }
+.trace-actions { margin-top: 12px; justify-content: center; }
+
+/* Превью порядка черточек в карточке иероглифа */
+.kanji-strokes { margin-top: 12px; }
+.kanji-strokes .ks-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; color: #6b6e7d; }
+.kanji-strokes svg, .trace-preview {
+  display: block; width: min(240px, 100%); aspect-ratio: 1 / 1; margin-top: 8px;
+  background: #fff; border: 1px solid var(--line); border-radius: 14px;
+}
+.kanji-strokes svg path, .trace-preview path { fill: none; stroke: rgba(20, 22, 31, .55); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.kanji-strokes svg circle, .trace-preview circle { fill: var(--violet); }
+.kanji-strokes svg text, .trace-preview text { fill: #fff; font-size: 15px; font-weight: 700; text-anchor: middle; }
+
+@media (max-width: 520px) {
+  .trace-board { width: 100%; }
+  .trace-status { gap: 6px; }
+  .trace-chips { width: 100%; }
+  .trace-actions .btn { flex: 1 1 auto; font-size: 13px; padding: 9px 10px; }
+  .trace-foot { font-size: 12px; }
+}
+
 /* печатная версия */
 @media print {
   .petals, .topbar, .voice-panel, .tools, .say { display: none !important; }

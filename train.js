@@ -22,6 +22,7 @@
     { scope: "kanji", id: "kanji-strokes", title: "Сколько черточек", emoji: "🖊️", kind: "test", test: true, desc: "Тест на зрительную память: структура иероглифа и количество черточек." },
     { scope: "kanji", id: "kanji-word", title: "Чтение в слове", emoji: "📗", kind: "test", test: true, desc: "Тест: иероглиф внутри слова — выберите, как он читается именно здесь." },
     { scope: "kanji", id: "kanji-kanatype", title: "Напиши кандзи", emoji: "🖌️", kind: "test", test: true, desc: "Тест: по чтению и значению наберите иероглиф." },
+    { scope: "kanji", id: "kanji-trace", title: "Пропись иероглифа", emoji: "✍️", kind: "drill", desc: "Ведите черточки пальцем или мышью по порядку: тренажёр проверяет каждую черточку и подсказывает, где мимо. Порядок черточек — из KanjiVG." },
     { scope: "grammar", id: "flash", title: "Карточки грамматики", emoji: "📚", kind: "drill", desc: "Конструкция → значение, образование и пример." },
     { scope: "grammar", id: "gram-meaning", title: "Конструкция → смысл", emoji: "🧩", kind: "drill", desc: "Выберите значение грамматической конструкции." },
     { scope: "grammar", id: "gram-pattern", title: "Смысл → конструкция", emoji: "🎯", kind: "drill", desc: "По русскому значению нужно восстановить конструкцию." },
@@ -783,9 +784,22 @@
         say: firstReading(k)
       };
     }
+    if (mode === "kanji-trace") {
+      var strokes = JLPT.traceStrokes ? JLPT.traceStrokes(k.char) : null;
+      if (!strokes) return null;            // нет порядка черточек — этот иероглиф пропускается
+      var order = strokes.map(function (s, i) { return (i + 1) + " " + s.label; }).join(" · ");
+      return {
+        type: "trace", key: entry.key, char: k.char, strokes: strokes,
+        question: "Пропишите иероглиф по черточкам: начните с " + (k.strokes || strokes.length) + "-черточной записи",
+        tag: "пропись · " + strokes.length + " черточек",
+        expected: esc(k.char) + " — " + esc(k.ru),
+        explain: k.char + ": " + (k.on || []).join("・") + " / " + (k.kun || []).join("・") +
+                 " — " + k.ru + " · порядок черточек: " + order,
+        say: firstReading(k)
+      };
+    }
     return null;
   }
-
   // Чтение иероглифа внутри слова: позиция символа в слове -> кусок чтения.
   // reading здесь — обычная кана слова (в экспорте kanji.words.reading уже без фуриганы),
   // поэтому числа кан перед символом считаются по кандзи-префиксу слова.
@@ -1017,6 +1031,16 @@
   }
 
   var hintsPos = null;   // русские названия тем грамматики (заполняется перед сессией)
+
+  /* Подсказки в прописи иероглифов: "ghost" — весь иероглиф серым образцом,
+     "next" — только та черточка, которую нужно вести сейчас, "none" — по памяти.
+     Выбор делает страница тренажёра (чипы «подсказки в прописи»). */
+  var traceGuide = "ghost";
+  JLPT.setTraceGuide = function (value) {
+    traceGuide = (value === "next" || value === "none") ? value : "ghost";
+    return traceGuide;
+  };
+  JLPT.traceGuideValue = function () { return traceGuide; };
 
   /* -------------------------------------------------- смешанный тест ---- */
   // Вопросы вперемешку из нескольких режимов — как на экзамене.
@@ -1484,6 +1508,218 @@
         mount._tilesCheck = checkTiles;
         return;
       }
+      if (q.type === "trace") {
+        /* Пропись иероглифа: черточки ведут по очереди пальцем по экрану или мышью.
+           Как только палец оторвался, черточка проверяется по эталону KanjiVG и
+           тут же становится видно, где прошло мимо. */
+        var trace = { at: 0, results: {}, attempts: {}, done: [], live: null, rejected: null, show: false, finished: false, pid: null };
+        var GRIDN = JLPT.traceMath.grid;
+
+        function traceStatus() {
+          var now = q.strokes[trace.at];
+          return "<div class='trace-status'>" +
+            "<span class='trace-now'>" + (trace.finished ? "иероглиф прописан" :
+              "черточка " + (trace.at + 1) + " из " + q.strokes.length) + "</span>" +
+            "<span class='trace-shape'>" + esc(now ? now.label : "все черточки проведены") + "</span>" +
+            "<span class='trace-chips'>" + JLPT.traceChips(q, trace) + "</span></div>";
+        }
+        function traceShell(finishHtml) {
+          renderShell(
+            "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
+              esc(q.question) + sayBtn(q.ask, "inline") + "</div>" +
+            "<div class='trace-wrap'>" + traceStatus() + JLPT.traceBoard(q, trace, traceGuide) +
+            "<div class='trace-foot'>ведите черточку одним движением: пальцем по экрану или мышью, " +
+            "от начала черточки до её конца</div>" +
+            (finishHtml || "<div class='row trace-actions'>" +
+              "<button class='btn ghost' id='trace-redo'>↺ стереть</button>" +
+              "<button class='btn violet' id='trace-show'>покажи, как надо</button>" +
+              "<button class='btn ghost' id='trace-skip'>пропустить черточку</button></div>") +
+            "</div><div id='fb'></div>"
+          );
+        }
+        function tracePaint() {
+          traceShell();
+          traceWireBoard();
+          var redo = document.getElementById("trace-redo");
+          if (redo) redo.onclick = function () { trace.rejected = null; trace.live = null; tracePaint(); };
+          var showBtn = document.getElementById("trace-show");
+          if (showBtn) showBtn.onclick = function () { trace.show = true; tracePaint(); };
+          var skip = document.getElementById("trace-skip");
+          if (skip) skip.onclick = traceSkip;
+        }
+        function traceLive() {
+          var path = document.getElementById("trace-live");
+          if (!path || !path.setAttribute) return;
+          path.setAttribute("d", JLPT.traceMath.dFromPoints(trace.live || []));
+        }
+        /* Точки экрана → единицы сетки иероглифа (viewBox 109×109). Поле квадратное,
+           но если браузер оставил поля по бокам — учитываем их, иначе палец «мажет». */
+        function tracePoint(boardEl, e) {
+          var rect = typeof boardEl.getBoundingClientRect === "function" ? boardEl.getBoundingClientRect() : null;
+          var w = rect && rect.width ? rect.width : 300;
+          var h = rect && rect.height ? rect.height : 300;
+          var left = rect ? rect.left : 0;
+          var top = rect ? rect.top : 0;
+          var scale = Math.min(w, h) / GRIDN;
+          if (!scale) scale = 1;
+          var ox = (w - GRIDN * scale) / 2, oy = (h - GRIDN * scale) / 2;
+          return [((e.clientX || 0) - left - ox) / scale, ((e.clientY || 0) - top - oy) / scale];
+        }
+        function traceBegin(boardEl, e) {
+          if (trace.finished) return;
+          trace.live = [tracePoint(boardEl, e)];
+          trace.rejected = null;
+          trace.show = false;
+          traceLive();
+          if (e && typeof e.preventDefault === "function") e.preventDefault();
+        }
+        function traceMove(boardEl, e) {
+          if (!trace.live || trace.finished) return;
+          var p = tracePoint(boardEl, e);
+          var last = trace.live[trace.live.length - 1];
+          if (Math.abs(last[0] - p[0]) + Math.abs(last[1] - p[1]) < 0.8) return;
+          trace.live.push(p);
+          traceLive();
+          if (e && typeof e.preventDefault === "function") e.preventDefault();
+        }
+        function traceEnd() {
+          if (!trace.live || trace.finished) return;
+          var points = trace.live;
+          trace.live = null;
+          traceSubmit(points);
+        }
+        function traceWireBoard() {
+          var boardEl = document.getElementById("trace-board");
+          if (!boardEl) return;
+          var pointerOk = typeof window !== "undefined" && window.PointerEvent;
+          if (pointerOk) {
+            boardEl.onpointerdown = function (e) {
+              if (trace.pid !== null && e.pointerId !== trace.pid) return;
+              trace.pid = e.pointerId === undefined ? 1 : e.pointerId;
+              traceBegin(boardEl, e);
+            };
+            boardEl.onpointermove = function (e) {
+              if (trace.pid !== null && e.pointerId !== undefined && e.pointerId !== trace.pid) return;
+              traceMove(boardEl, e);
+            };
+            boardEl.onpointerup = function () { trace.pid = null; traceEnd(); };
+            boardEl.onpointercancel = function () { trace.pid = null; trace.live = null; traceLive(); };
+            return;
+          }
+          // Старый WebView без Pointer Events: мышь и касание отдельно.
+          var touch = null;
+          function coords(ev) { return ev.touches && ev.touches[0] ? ev.touches[0] : ev; }
+          boardEl.onmousedown = function (e) { traceBegin(boardEl, e); };
+          boardEl.onmousemove = function (e) { if (trace.live) traceMove(boardEl, e); };
+          boardEl.onmouseup = function () { traceEnd(); };
+          boardEl.onmouseout = function () { if (trace.live) traceEnd(); };
+          boardEl.ontouchstart = function (e) { touch = true; traceBegin(boardEl, coords(e)); };
+          boardEl.ontouchmove = function (e) { if (touch) traceMove(boardEl, coords(e)); };
+          boardEl.ontouchend = function () { touch = null; traceEnd(); };
+          boardEl.ontouchcancel = function () { touch = null; trace.live = null; traceLive(); };
+        }
+        function traceRecord(index, res) {
+          trace.attempts[index] = (trace.attempts[index] || 0) + 1;
+          var prev = trace.results[index];
+          var better = !prev || (res.ok && (!prev.ok || res.score > prev.score));
+          if (better) trace.results[index] = { i: index, ok: res.ok, score: res.score };
+          trace.done = [];
+          for (var i = 0; i < q.strokes.length; i++) if (trace.results[i]) trace.done.push(trace.results[i]);
+        }
+        // Сброс прописи: тот же объект состояния, чтобы автотест и кнопки видели актуальное.
+        function traceReset() {
+          trace.at = 0; trace.results = {}; trace.attempts = {}; trace.done = [];
+          trace.live = null; trace.rejected = null; trace.show = false;
+          trace.finished = false; trace.pid = null;
+        }
+        function traceSkip() {
+          if (trace.finished) return;
+          traceRecord(trace.at, { ok: false, score: 0, why: [] });
+          trace.rejected = null;
+          trace.at++;
+          if (trace.at >= q.strokes.length) return traceSummary();
+          tracePaint();
+          var fb = document.getElementById("fb");
+          if (fb) fb.innerHTML = explainHtml([{ cls: "why", html: "черточка пропущена — её нужно будет повторить" }]);
+        }
+        function traceSubmit(points) {
+          var ref = q.strokes[trace.at];
+          var res = JLPT.traceMath.scoreStroke(ref, points, trace.at);
+          traceRecord(trace.at, res);
+          trace.rejected = res.ok ? null : points;
+          if (res.ok) {
+            JLPT.beep("ok");
+            trace.at++;
+            trace.show = false;
+            if (trace.at >= q.strokes.length) return traceSummary();
+            tracePaint();
+            var fb = document.getElementById("fb");
+            if (fb) fb.innerHTML = explainHtml([{ cls: "right", label: "черточка " + trace.at,
+              html: "верно, точность " + res.score + "% · " + esc(ref.label) }]);
+            return;
+          }
+          JLPT.beep("no");
+          tracePaint();
+          var fb2 = document.getElementById("fb");
+          if (fb2) fb2.innerHTML =
+            "<div class='feedback no'>Не засчитано (" + res.score + "%, совпадение " + res.coverage + "%).</div>" +
+            explainHtml(res.why.map(function (w, i) {
+              return { cls: i ? "why" : "main", html: esc(w) };
+            }));
+        }
+        function traceSummary() {
+          trace.finished = true;
+          var total = q.strokes.length, accepted = 0, firstTry = 0, sumScore = 0;
+          for (var i = 0; i < total; i++) {
+            var r = trace.results[i];
+            if (r && r.ok) {
+              accepted++; sumScore += r.score;
+              if (trace.attempts[i] === 1) firstTry++;
+            }
+          }
+          var avg = accepted ? Math.round(sumScore / accepted) : 0;
+          // Иероглиф считается прописанным, если все черточки приняты и большинство
+          // вышло с первой попытки: иначе это уже срисовывание по подсказке.
+          var ok = accepted === total && firstTry >= Math.ceil(total * 0.7);
+          gradeAnswer(q.entry, ok);
+          if (ok) { right++; streak++; } else { wrong++; mistakes.push(q); streak = 0; }
+          answered.push({ key: q.key, ok: ok });
+          bestStreak = Math.max(bestStreak, streak);
+          JLPT.beep(ok ? "ok" : "no");
+          autoSay(q.say);
+          var lines = buildExplain(q, q.entry, ok).concat([{
+            cls: "why", label: "пропись",
+            html: "принято " + accepted + " из " + total + " черточек · с первой попытки " + firstTry +
+                  " · средняя точность " + avg + "%"
+          }]);
+          traceShell(
+            "<div id='fb'>" +
+              "<div class='feedback " + (ok ? "ok" : "no") + "'>" +
+              (ok ? "Иероглиф прописан правильно." : "Пропись не засчитана целиком.") + "</div>" +
+              explainHtml([{ cls: "right", label: "правильный ответ", html: q.expected }].concat(lines)) +
+              keepCardBtn(q) +
+              "<div class='row' style='margin-top:14px'>" + sayBtn(q.say) +
+              "<button class='btn violet' id='trace-again'>✍️ ещё раз этот иероглиф</button>" +
+              "<button class='btn' id='next'>Далее →</button></div></div>"
+          );
+          wireKeepCard(q);
+          var again = document.getElementById("trace-again");
+          if (again) again.onclick = function () { traceReset(); tracePaint(); };
+          var next = document.getElementById("next");
+          if (next) { next.onclick = function () { idx++; renderQuestion(); }; next.focus && next.focus(); }
+          mount._traceAgain = function () { if (again) again.onclick(); };
+          mount._traceNext = function () { if (next) next.onclick(); };
+        }
+
+        tracePaint();
+        mount._flip = null; mount._type = null; mount._answer = null;
+        mount._traceStroke = function (points) { traceSubmit(points); };
+        mount._traceSkip = traceSkip;
+        mount._traceRestart = function () { traceReset(); tracePaint(); };
+        mount._traceState = trace;
+        mount._traceQuestion = q;
+        return;
+      }
       // typed answer
       renderShell(
         "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
@@ -1635,8 +1871,12 @@
 
   // Подсказки и русские названия тем загружаются до начала сессии: пояснение после
   // ответа строится из них. Если чанк недоступен — тренировка работает без подсказок.
+  // Для кандзи сразу грузится и порядок черточек (режим «Пропись иероглифа»).
   JLPT.train = function (cfg, mount) {
-    Promise.resolve(JLPT.hints ? JLPT.hints() : null).then(function (hintsData) {
+    var loads = [Promise.resolve(JLPT.hints ? JLPT.hints() : null)];
+    if (cfg.scope === "kanji" && JLPT.strokes) loads.push(JLPT.strokes());
+    Promise.all(loads).then(function (parts) {
+      var hintsData = parts[0];
       if (hintsData && hintsData.pos) hintsPos = hintsData.pos;
       startSession(cfg, mount);
     });
