@@ -460,6 +460,34 @@ ruby rt { font-size: .5em; color: #8a7fb0; }
 .tile.no { background: #ffe9ec; border-color: #ffc4cc; }
 .tiles-compare { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
+/* ---------- сборка предложения из кусков (文の組み立て) ---------- */
+.order-build { margin-top: 14px; display: grid; gap: 12px; }
+.order-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.order-slot {
+  min-height: 62px; border: 2px dashed #d7c9ef; border-radius: 14px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 6px; background: #fdfaff;
+}
+.order-slot.star { border-color: var(--violet); background: #f7f1ff; }
+.order-no { font-size: 13px; font-weight: 800; color: #8a7fb0; }
+.order-slot.star .order-no { font-size: 15px; color: var(--violet); }
+.order-hint { color: #b3a8c8; font-size: 13px; }
+.order-frags { display: flex; flex-wrap: wrap; gap: 8px; }
+.frag {
+  border: 1px solid var(--line); background: #fff; border-radius: 12px; padding: 9px 12px;
+  font-family: var(--jp-font); font-size: 18px; font-weight: 700; cursor: pointer; text-align: left;
+  box-shadow: 0 8px 16px -12px rgba(24, 20, 60, .55);
+}
+.frag:disabled { cursor: default; }
+.frag.used { opacity: .3; }
+.frag.placed { background: #f0ecff; border-color: #cbb9f2; }
+.frag.small { font-size: 15px; padding: 6px 10px; font-weight: 600; }
+.frag.ok { background: #e4f8ef; border-color: #b7e3cd; }
+.frag.no { background: #ffe9ec; border-color: #ffc4cc; }
+.frag-label { display: inline-block; margin-right: 8px; font-size: 12px; font-weight: 800; color: #8a7fb0; }
+.order-compare { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* подчёркнутый кусок, который стоит не к месту (間違いさがし) */
+.bad-part { background: #ffeef1; border-bottom: 3px solid #e2637c; border-radius: 4px; }
+
 /* ---------- свайп карточек пальцем ---------- */
 .flashcard {
   touch-action: pan-y pinch-zoom;      /* палец листает страницу только вверх-вниз: pan-x нет */
@@ -849,6 +877,8 @@ section.playing .mini-grid { display: none; }
   .trace-kanji-ru { font-size: 14px; }
   .trace-actions .btn { flex: 1 1 auto; font-size: 13px; padding: 9px 10px; }
   .trace-foot { font-size: 12px; }
+  .order-slots { grid-template-columns: 1fr; }
+  .frag { font-size: 17px; padding: 8px 11px; }
 }
 
 /* печатная версия */

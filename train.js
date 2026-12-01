@@ -28,6 +28,11 @@
     { scope: "grammar", id: "gram-pattern", title: "Смысл → конструкция", emoji: "🎯", kind: "drill", desc: "По русскому значению нужно восстановить конструкцию." },
     { scope: "grammar", id: "gram-example", title: "Что за конструкция?", emoji: "🔍", kind: "test", test: true, desc: "Тест: предложение на японском — определите использованную конструкцию." },
     { scope: "grammar", id: "gram-blank", title: "Заполните пропуск", emoji: "✏️", kind: "test", test: true, desc: "Тест JLPT-формата: в предложении пропущена частица или форма — выберите подходящую." },
+    { scope: "grammar", id: "gram-confuse", title: "Похожие конструкции", emoji: "⚖️", kind: "test", test: true, desc: "Тест 文脈規定: в предложении пропуск, а варианты — очень похожие конструкции (てある／ておく／てしまう, ことにする／ことになる, ようにする／ようになる…). После ответа разбор, почему не подошёл каждый вариант." },
+    { scope: "grammar", id: "gram-fix", title: "Найди и исправь ошибку", emoji: "🛠️", kind: "test", test: true, desc: "Тест 間違いさがし: в предложении стоит похожая, но неподходящая конструкция — найдите её и выберите, чем заменить." },
+    { scope: "grammar", id: "gram-build", title: "Собери предложение", emoji: "🧱", kind: "test", test: true, desc: "Тест 文の組み立て: предложение разрезано на четыре куска (ア・イ・ウ・エ) — восстановите порядок; одно место помечено ☆." },
+    { scope: "grammar", id: "gram-say", title: "Допишите форму", emoji: "⌨️", kind: "drill", desc: "Нужно дописать конец предложения самому, а не выбирать из вариантов: тренирует активное образование формы." },
+    { scope: "grammar", id: "mixed-test", title: "Смешанный тест грамматики", emoji: "📝", kind: "test", test: true, mixed: true, desc: "Тест вперемешку: сборка предложения, пропуск, похожие конструкции, поиск ошибки и определение конструкции — как в блоке 言語知識(文法・読解) на экзамене." },
     { scope: "sentence", id: "build", title: "Сбор предложения на слух", emoji: "🎧", kind: "test", test: true, desc: "Тест: предложение звучит, а вы собираете его из плиток-слов в правильном порядке." },
     { scope: "sentence", id: "build-soft", title: "Предложение по переводу", emoji: "🧩", kind: "drill", desc: "Дан перевод предложения — соберите японский порядок слов из плиток. Подсказка с переводом всегда под рукой." }
   ];
@@ -427,7 +432,7 @@
   // уже есть в базе: перевод, чтение, подсказка по слову и пример в предложении.
   function buildExplain(q, entry, ok, chosen) {
     var lines = [];
-    if (q.gap) return gapExplain(q, entry, ok, chosen);
+    if (q.gap) return gapExplain(q, entry, ok, chosen).concat(q.why || []);
     if (q.explain) lines.push({ cls: "main", html: fu(q.explain), say: q.say || "" });
 
     if (!ok && entry) {
@@ -471,6 +476,8 @@
       lines.push({ cls: "pick", label: "вы выбрали",
         html: fu(chosen.text) + (picked ? " — " + esc(picked) : "") });
     }
+    // Разбор похожих вариантов, если его приготовил сам тренажёр
+    if (q.why && q.why.length) lines = lines.concat(q.why);
     return lines;
   }
 
@@ -936,6 +943,22 @@
         ask: built.head, say: built.ex.fu || built.ex.ja
       };
     }
+    if (mode === "gram-confuse") {
+      var qc = gramConfuseQuestion(entry, pool);
+      return qc || grammarQuestion("gram-meaning", entry, pool);
+    }
+    if (mode === "gram-fix") {
+      var qf = gramFixQuestion(entry, pool);
+      return qf || grammarQuestion("gram-meaning", entry, pool);
+    }
+    if (mode === "gram-build") {
+      var qb = gramBuildQuestion(entry, pool);
+      return qb || grammarQuestion("gram-example", entry, pool);
+    }
+    if (mode === "gram-say") {
+      var qs = gramSayQuestion(entry, pool);
+      return qs || grammarQuestion("gram-meaning", entry, pool);
+    }
     return null;
   }
 
@@ -1034,8 +1057,492 @@
     return null;
   }
 
-  var hintsPos = null;   // русские названия тем грамматики (заполняется перед сессией)
+  /* ── Группы конструкций, которые путают ──────────────────────────────────────
+     На экзамене ошибки редко бывают от незнания конструкции: почти всегда мешает
+     соседняя похожая — てある／ておく／てしまう, ことにする／ことになる,
+     ようにする／ようになる, までに／まで, うちに／間に. Поэтому в тренажёрах
+     «Похожие конструкции» и «Найди и исправь ошибку» варианты берутся отсюда:
+     дистрактор остаётся grammatically правильной формой, но меняет смысл фразы.
+     Id должны совпадать с id записей в data/grammar.js. */
+  var GRAM_CONFUSIONS = [
+    ["te-aru", "te-oku", "te-shimau-chau", "te-iru", "te-miru"],
+    ["te-kuru", "te-iku", "hajimeru-owaru-tsuzukeru", "dasu"],
+    ["koto-ni-suru", "koto-ni-naru", "koto-ni-shite-iru"],
+    ["you-ni-suru", "you-ni-naru", "ku-suru-ni-suru", "ku-naru-ni-naru"],
+    ["you-ni", "tame-ni", "noni-purpose"],
+    ["node", "kara-reason", "te-reason", "shi", "noni-although"],
+    ["noni-although", "kedo-keredomo", "ga-but"],
+    ["hazu-da", "hazu-ga-nai", "ni-chigainai", "kamo-shirenai", "darou", "deshou"],
+    ["kamo-shirenai", "rashii", "you-da", "mitai", "sou-da-appearance", "sou-da-hearsay"],
+    ["sou-da-appearance", "you-da", "mitai", "kata"],
+    ["wake-dewa-nai", "hazu-ga-nai", "hazu-da"],
+    ["shika-nai", "bakari", "dake", "kurai-gurai", "hodo-nai"],
+    ["bakari", "ta-bakari", "mada-te-inai", "mou-ta"],
+    ["zutsu", "oki-ni", "goto-ni", "me"],
+    ["made-ni", "made", "aida-aida-ni", "uchi-ni", "mae-ni", "ato-de", "toki", "chuu-juu"],
+    ["ta-mama", "aida-aida-ni", "chuu-juu", "uchi-ni", "naide", "naide-kudasai"],
+    ["tsumori", "yotei", "you-to-omou", "ou-you", "tokoro-da", "ta-bakari"],
+    ["hou-ga-ii", "tara-dou", "ba-yokatta", "nasai"],
+    ["nai-to-ikenai-nakucha", "nakereba-naranai-nakute-wa-ikenai", "nakute-mo-ii", "te-wa-ikenai"],
+    ["eru-rareru-potential", "reru-rareru-passive", "seru-saseru", "serareru-saserareru", "koto-ga-dekiru"],
+    ["tara", "ba", "nara", "to", "to-and"],
+    ["te-mo-de-mo", "te-mo-ii", "te-mo-kamawanai"],
+    ["te-hoshii", "te-kuremasen-ka-te-itadakemasen-ka", "te-kudasai", "sasete-kudasai", "ga-hoshii"],
+    ["te-ageru", "te-kureru", "te-morau", "ageru-kureru-morau", "te-kudasaru-te-itadaku"],
+    ["sonkeigo", "kenjougo", "o-ni-naru", "o-suru", "de-gozaimasu"],
+    ["yasui-nikui", "sugiru", "hodo-nai"],
+    ["ku-suru-ni-suru", "ku-naru-ni-naru", "ni-suru"],
+    ["kata", "sa", "no-koto-nominalizer"],
+    ["garu", "tagaru", "ga-suru"],
+    ["n-desu-no-desu", "to-omou", "ka-dou-ka", "ka-embedded-question", "kana-kashira"],
+    ["toka-toka", "nado", "de-mo-suggestion", "ya", "mo"],
+    ["koto-ga-aru", "ta-koto-ga-aru", "koto-ga-dekiru"],
+    ["mashou", "mashou-ka", "masen-ka", "te-kudasai"],
+    ["amari-nai", "zenzen-nai", "nakanaka-nai", "nani-mo-nai-dare-mo-nai"],
+    ["yori", "no-hou-ga-yori", "to-to-dochira-ga", "kurai-gurai"],
+    ["ka-question", "ka-or", "ka-embedded-question"],
+    // Группы уровня N5: тут путают окончания и оценки, а не времени и места.
+    ["desu", "deshita", "da", "deshou", "de-wa-arimasen-ja-nai", "na-na-adjective"],
+    ["masu", "masen", "mashita", "masen-deshita", "masen-ka", "mashou", "mashou-ka"],
+    ["o-kudasai", "naide-kudasai", "te-kudasai", "te-mo-ii", "nakute-mo-ii", "te-wa-ikenai"],
+    ["ga-hoshii", "ga-suki-ga-kirai", "ga-jouzu-ga-heta", "te-hoshii", "tai"],
+    ["te-iru", "ta-koto-ga-aru", "ga-aru-ga-iru", "tari-tari-suru", "mada-te-inai", "mou-ta"],
+    ["ku-naru-ni-naru", "ku-nai-katta-ku-nakatta", "nai", "amari-nai", "zenzen-nai",
+     "nani-mo-nai-dare-mo-nai", "nakanaka-nai"],
+    ["kute-de", "te-kara", "nagara", "ato-de", "kara-reason", "node"]
+  ];
 
+  var confusionPeerMap = null;
+  function confusionMap() {
+    if (confusionPeerMap) return confusionPeerMap;
+    confusionPeerMap = {};
+    GRAM_CONFUSIONS.forEach(function (group) {
+      group.forEach(function (id) {
+        var set = confusionPeerMap[id] || (confusionPeerMap[id] = {});
+        group.forEach(function (other) { if (other !== id) set[other] = true; });
+      });
+    });
+    return confusionPeerMap;
+  }
+  // Конструкции из той же группы путаницы, которые есть в текущем наборе.
+  function confusionRivals(entry, pool) {
+    var map = confusionMap()[entry.data.id] || {};
+    var out = [];
+    pool.forEach(function (x) {
+      if (x === entry || !x.data || !map[x.data.id]) return;
+      out.push(x);
+    });
+    return out;
+  }
+  // Форма, которой эта конструкция заканчивает своё предложение: хвост из её же
+  // примера. Он и становится вариантом ответа (или wrong-хвостом в «исправь ошибку»).
+  // Сначала примеры, где хвост — кусок самой конструкции, затем любой знакомый хвост.
+  function confusionTail(entry) {
+    var exs = (entry.data.ex || []).filter(function (x) { return x && plainText(x.fu || x.ja).length > 6; });
+    var pieces = patternPieces(entry.data);
+    var loose = null;
+    var order = JLPT.shuffle(exs);
+    for (var i = 0; i < order.length; i++) {
+      var cut = findBlankCut(plainText(order[i].fu || order[i].ja), pieces);
+      // Однобуквенный хвост («う», «い») — не ответ, а огрызок: такие пропуски не делаем.
+      if (!cut || String(cut.tail).length < 2) continue;
+      if (cut.byPiece) return { ex: order[i], head: cut.head, tail: cut.tail, byPiece: true };
+      if (!loose) loose = { ex: order[i], head: cut.head, tail: cut.tail, byPiece: false };
+    }
+    return loose;
+  }
+  // Почему вариант не подходит: коротко — что значит сама конструкция.
+  function rivalNote(entry) {
+    var g = entry.data;
+    var sentences = String(g.notes || "").split(/[。.]/).map(function (s) { return s.trim(); }).filter(Boolean);
+    var pick = sentences.length > 1 ? sentences[1] : (sentences[0] || "");
+    return shortMeaning(g.ru, 70) + (pick ? " — " + shortMeaning(pick, 120) : "");
+  }
+  /* Хвосты конструкций текущего набора — чем доборать варианты, когда в одной
+     группе путаницы их не хватает. Чужой хвост заведомо не встаёт в предложение
+     (проверяем, что его там нет), а разбор объясняет, что он значит. */
+  var endingPoolCache = null, endingPoolKey = "";
+  function endingPool(pool) {
+    var key = pool.length + ":" + (pool.length ? pool[0].key + pool[pool.length - 1].key : "");
+    if (endingPoolCache && endingPoolKey === key) return endingPoolCache;
+    var out = [];
+    for (var i = 0; i < pool.length && out.length < 45; i++) {
+      var entry = pool[i];
+      if (!entry || !entry.data) continue;
+      var t = confusionTail(entry);
+      if (!t || !t.tail || String(t.tail).length < 3) continue;
+      out.push({ tail: t.tail, entry: entry });
+    }
+    endingPoolKey = key;
+    endingPoolCache = out;
+    return out;
+  }
+  function topUpOptions(opts, seenT, entry, pool, sentencePlain) {
+    var extra = JLPT.shuffle(endingPool(pool));
+    for (var i = 0; i < extra.length && opts.length < 4; i++) {
+      var cand = extra[i];
+      if (!cand || cand.entry === entry) continue;
+      if (seenT[cand.tail]) continue;
+      // хвост уже сидит в этом предложении — тогда он не «лишний», а подходящий
+      if (sentencePlain.indexOf(cand.tail) >= 0) continue;
+      if (cand.tail === opts[0].text) continue;
+      seenT[cand.tail] = true;
+      opts.push({ text: cand.tail, entry: cand.entry });
+    }
+    return opts;
+  }
+  // Разговорные сокращения формы: ちゃう／てる／とく — их тоже принимаем.
+  function tailVariants(tail) {
+    var out = [String(tail)];
+    var push = function (s) { if (s && out.indexOf(s) < 0) out.push(s); };
+    push(out[0].replace(/てしまう/g, "ちゃう").replace(/てしまいました/g, "ちゃいました"));
+    push(out[0].replace(/ています/g, "てる").replace(/ている/g, "てる"));
+    push(out[0].replace(/ていました/g, "てた").replace(/ていた/g, "てた"));
+    push(out[0].replace(/ておきます/g, "ときます").replace(/ておく/g, "とく"));
+    push(out[0].replace(/ています/g, "てます"));
+    push(out[0].replace(/います$/g, "いる").replace(/ます$/g, "る"));
+    return out;
+  }
+
+  /* ── Разрез предложения на куски (формат 文の組み立て) ──────────────────────
+     Резать можно только там, где кончается частица или служебный оборот: иначе
+     кусок обрывается внутри слова и задание приходится угадывать глазами.
+     Метки длиной в одну частицу ценятся ниже — кусок после них чаще всего
+     обрывает словосочетание. */
+  var ORDER_MARKS = [
+    "なければなりません", "なければならない", "ことになっている", "ことにしている", "ことにした",
+    "ようになった", "ようにする", "ようにして", "かもしれない", "かどうか", "ところに", "ときに",
+    "ために", "のに", "ので", "から", "までに", "まで", "前に", "後に", "間に", "うちに", "ながら",
+    "ても", "でも", "ないで", "なくて", "なければ", "ている", "ていた", "てある", "ておく", "てしまう",
+    "ちゃう", "てみる", "てあげる", "てくれる", "てもらう", "たいです", "たい", "べき", "つもり",
+    "はず", "らしい", "みたい", "ようだ", "そうだ", "ごとに", "おきに", "ずつ", "ばかり", "ほど",
+    "について", "ところ", "とき", "こと", "もの", "ませんでした", "ました", "ません", "ます",
+    "です", "でした", "ない", "た", "ても", "なる", "する", "いる", "ある",
+    "と", "を", "に", "で", "が", "の", "へ", "も", "は", "か", "や", "ね", "よ"
+  ];
+
+  // Строка без скобок и хвостовой пунктуации — та же норма, что в задании с пропуском.
+  function cleanSentence(src) {
+    return String(src || "")
+      .replace(/[「」『』（）()〈〉《》]/g, "")
+      .replace(/[。！？…、,．；;:：・\s]+$/, "")
+      .trim();
+  }
+  // Плоский текст строки с руби: owner[i] — позиция i-го «видимого» знака в исходной
+  // строке, ends[i] — последний видимый знак своей группы руби (чтобы резать по границам).
+  function plainMap(src) {
+    var plain = "", owner = [], ends = [], starts = [], i = 0;
+    while (i < src.length) {
+      if (src.charAt(i) === "{") {
+        var close = src.indexOf("}", i);
+        if (close < 0) { plain += src.charAt(i); owner.push(i); ends.push(plain.length - 1); i++; continue; }
+        var inner = src.slice(i + 1, close);
+        var bar = inner.indexOf("|");
+        var shown = bar >= 0 ? inner.slice(0, bar) : inner;
+        var from = plain.length;
+        plain += shown;
+        for (var k = 0; k < shown.length; k++) owner.push(i + 1 + k);
+        var last = plain.length - 1;
+        for (var j = from; j <= last; j++) { ends.push(last); starts.push(j === from); }
+        i = close + 1;
+        continue;
+      }
+      plain += src.charAt(i); owner.push(i); ends.push(plain.length - 1); starts.push(false); i++;
+    }
+    return { plain: plain, owner: owner, ends: ends, starts: starts };
+  }
+  function chooseCombos(list, k, cap) {
+    var res = [];
+    (function rec(start, picked) {
+      if (res.length >= cap) return;
+      if (picked.length === k) { res.push(picked.slice()); return; }
+      for (var i = start; i <= list.length - (k - picked.length); i++) {
+        picked.push(list[i]); rec(i + 1, picked); picked.pop();
+        if (res.length >= cap) return;
+      }
+    })(0, []);
+    return res;
+  }
+  // Куски предложения (с руби внутри каждого куска) или null, если резать некуда.
+  // Сначала пробуем резать только по длинным ориентирам (оборотам) — так куски
+  // получаются смысловыми; если не выходит, разрешаем рез и после коротких частиц.
+  function orderSpots(t, map, allowShort) {
+    var marks = ORDER_MARKS.slice().sort(function (a, b) { return b.length - a.length; });
+    var spots = [], seen = {};
+    function addCut(pos, weight) {
+      if (pos < 2 || pos > t.length - 2 || seen[pos]) return;
+      seen[pos] = weight;
+      spots.push(pos);
+    }
+    for (var i = 0; i < t.length; i++) {
+      for (var m = 0; m < marks.length; m++) {
+        if (t.substr(i, marks[m].length) !== marks[m]) continue;
+        if (!allowShort && marks[m].length < 2) break;
+        var end = i + marks[m].length;
+        var legal = Math.min(end, map.ends[Math.min(end, t.length) - 1] + 1);  // не внутри руби-группы
+        addCut(legal, marks[m].length >= 3 ? 3 : (marks[m].length === 2 ? 2 : 1));
+        break;
+      }
+    }
+    // Начало иероглифической группы — почти всегда начало слова: ещё один способ
+    // не резать слово посередине, когда частиц в строке мало.
+    for (var p = 1; p <= t.length - 2; p++) {
+      if (map.starts[p]) addCut(p, 2);
+    }
+    return spots.sort(function (a, b) { return a - b; });
+  }
+  function orderCombos(spots, weights, t, n, minLen) {
+    if (spots.length < n - 1) return null;
+    var combos = chooseCombos(spots, n - 1, 6000), best = null;
+    var maxAllowed = Math.max(7, Math.ceil(t.length / n) + 4);
+    combos.forEach(function (cs) {
+      var bounds = [0].concat(cs).concat([t.length]), min = 999, max = 0, weight = 0, alone = false;
+      for (var b = 0; b < cs.length; b++) weight += weights[cs[b]] || 1;
+      for (var p = 0; p < bounds.length - 1; p++) {
+        var L = bounds[p + 1] - bounds[p];
+        min = Math.min(min, L); max = Math.max(max, L);
+        if (L <= 1) alone = true;                 // кусок из одной буквы — плохой ответ
+      }
+      if (alone || min < minLen || max > maxAllowed) return;
+      var score = weight * 8 + min * 6 - (max - min) * 3;
+      if (!best || score > best.score) best = { score: score, bounds: bounds };
+    });
+    return best;
+  }
+  function orderChunks(src, want) {
+    var clean = cleanSentence(src);
+    var map = plainMap(clean);
+    var t = map.plain;
+    if (t.length < 11) return null;
+    var plans = [[want, 2], [3, 2], [want, 3], [3, 3]];
+    for (var tier = 0; tier < 2; tier++) {
+      var spots = orderSpots(t, map, tier === 1);
+      var weights = spotWeights(t, map, spots);
+      for (var p = 0; p < plans.length; p++) {
+        var n = plans[p][0];
+        if (t.length < n * (plans[p][1] + 1)) continue;
+        var best = orderCombos(spots, weights, t, n, plans[p][1]);
+        if (!best) continue;
+        var out = [];
+        for (var q = 0; q < best.bounds.length - 1; q++) {
+          var s = best.bounds[q], e = best.bounds[q + 1];
+          var piece = clean.slice(map.owner[s], map.owner[e - 1] + 1);
+          if ((piece.match(/\{/g) || []).length !== (piece.match(/\}/g) || []).length) { out = null; break; }
+          out.push(piece);
+        }
+        if (out && out.length === n) return out;
+      }
+    }
+    return null;
+  }
+  function spotWeights(t, map, spots) {
+    var marks = ORDER_MARKS.slice().sort(function (a, b) { return b.length - a.length; });
+    var out = {};
+    spots.forEach(function (pos) {
+      var weight = map.starts[pos] ? 2 : 1;
+      for (var m = 0; m < marks.length; m++) {
+        var mk = marks[m];
+        if (t.slice(pos - mk.length, pos) === mk) { weight = Math.max(weight, mk.length >= 3 ? 3 : 2); break; }
+      }
+      out[pos] = weight;
+    });
+    return out;
+  }
+
+  // Доступ для автотестов: группы путаницы и разрез предложения на куски сборки.
+  JLPT.grammarConfusions = GRAM_CONFUSIONS;
+  JLPT.grammarChunks = orderChunks;
+
+  /* Тренажёр 文脈規定: пропуск в конце предложения, а варианты — хвосты очень
+     похожих конструкций. После ответа разбирается каждый неподходящий вариант. */
+  function gramConfuseQuestion(entry, pool) {
+    var rivals = confusionRivals(entry, pool);
+    if (!rivals.length) return null;
+    var mine = confusionTail(entry);
+    if (!mine) return null;
+    var g = entry.data;
+    var seenT = {}; seenT[mine.tail] = true;
+    var opts = [{ text: mine.tail, correct: true, entry: entry }];
+    var cand = JLPT.shuffle(rivals);
+    for (var i = 0; i < cand.length && opts.length < 4; i++) {
+      var t = confusionTail(cand[i]);
+      if (!t || !t.tail || seenT[t.tail]) continue;
+      seenT[t.tail] = true;
+      opts.push({ text: t.tail, entry: cand[i] });
+    }
+    if (opts.length < 3) opts = topUpOptions(opts, seenT, entry, pool, plainText(mine.ex.fu || mine.ex.ja));
+    if (opts.length < 3) return null;
+    opts = JLPT.shuffle(opts);
+    var why = opts.filter(function (o) { return !o.correct; }).map(function (o) {
+      return { cls: "pick", label: "не подошло " + o.text, html: esc(rivalNote(o.entry)) };
+    });
+    return {
+      type: "choice", key: entry.key, entry: entry,
+      gap: { kind: "gram", head: mine.head, tail: "", fill: mine.tail,
+             gloss: endingGloss(mine.tail) || shortMeaning(g.ru, 90),
+             sentence: mine.ex.fu || mine.ex.ja, ru: mine.ex.ru || "" },
+      prompt: "<div class='big' style='font-size:26px'>" + fu(mine.head) + "<span class='blank'>＿＿＿</span></div>" +
+              "<div class='answer-field' style='font-size:16px'>" + esc(mine.ex.ru || "") + "</div>" +
+              "<div class='prompt-sub'>смысл подсказывает перевод — варианты почти одинаковые</div>",
+      question: "Что подходит в этом предложении?",
+      options: opts.map(function (o) {
+        return { text: o.text, html: fu(o.text), correct: o.correct,
+                 gloss: endingGloss(o.text), meaning: optionMeaning(o) };
+      }),
+      why: why,
+      explain: (mine.ex.fu || mine.ex.ja) + " — " + (mine.ex.ru || ""),
+      // предложение с ответом вслух не читается: подсказало бы пропуск
+      ask: mine.head, say: mine.ex.fu || mine.ex.ja
+    };
+  }
+
+  /* Тренажёр 間違いさがし: в предложение ставится хвост похожей конструкции —
+     ученик видит, что место выпало, и выбирает, чем заменить. */
+  function gramFixQuestion(entry, pool) {
+    var rivals = confusionRivals(entry, pool);
+    if (!rivals.length) return null;
+    var mine = confusionTail(entry);
+    if (!mine) return null;
+    var g = entry.data;
+    var wrongs = JLPT.shuffle(rivals);
+    for (var i = 0; i < wrongs.length; i++) {
+      var bad = confusionTail(wrongs[i]);
+      if (!bad || !bad.tail || bad.tail === mine.tail) continue;
+      var seenT = {}; seenT[mine.tail] = true; seenT[bad.tail] = true;
+      var opts = [{ text: mine.tail, correct: true, entry: entry }, { text: bad.tail, entry: wrongs[i] }];
+      var cand = JLPT.shuffle(rivals);
+      for (var j = 0; j < cand.length && opts.length < 4; j++) {
+        var t = confusionTail(cand[j]);
+        if (!t || !t.tail || seenT[t.tail]) continue;
+        seenT[t.tail] = true;
+        opts.push({ text: t.tail, entry: cand[j] });
+      }
+      if (opts.length < 3) opts = topUpOptions(opts, seenT, entry, pool, mine.head + bad.tail);
+      if (opts.length < 3) return null;
+      opts = JLPT.shuffle(opts);
+      var note = String(g.notes || "").split(/[。.]/)[0] || "";
+      var why = [
+        { cls: "pick", label: "так писать нельзя здесь",
+          html: fu(bad.tail) + " — " + esc(rivalNote(wrongs[i])) },
+        { cls: "right", label: "нужно было", html: fu(mine.tail) + " — " + esc(shortMeaning(g.ru, 90)) },
+        { cls: "why", label: "почему", html: esc((note ? note + " · " : "") + (g.formationRu || "")) }
+      ];
+      return {
+        type: "choice", key: entry.key, entry: entry,
+        prompt: "<div class='big' style='font-size:26px'>" + fu(mine.head) +
+                "<span class='bad-part'>" + fu(bad.tail) + "</span></div>" +
+                "<div class='answer-field' style='font-size:16px'>" + esc(mine.ex.ru || "") + "</div>" +
+                "<div class='prompt-sub'>подчёркнутое место стоит не к месту</div>",
+        question: "Чем нужно заменить подчёркнутое место?",
+        options: opts.map(function (o) {
+          return { text: o.text, html: fu(o.text), correct: o.correct,
+                   gloss: endingGloss(o.text), meaning: optionMeaning(o) };
+        }),
+        why: why,
+        explain: (mine.ex.fu || mine.ex.ja) + " — " + (mine.ex.ru || ""),
+        ask: "", say: mine.ex.fu || mine.ex.ja
+      };
+    }
+    return null;
+  }
+
+  /* Продуктивный тренажёр: конец предложения нужно дописать самому (канами).
+     Разговорные сокращения формы принимаются: ちゃう, てる, とく. */
+  function gramSayQuestion(entry, pool) {
+    var mine = confusionTail(entry);
+    if (!mine) return null;
+    var g = entry.data;
+    var variants = tailVariants(mine.tail).map(function (v) { return JLPT.normKana(v); });
+    return {
+      type: "type", key: entry.key, entry: entry,
+      gap: { kind: "gram", head: mine.head, tail: "", fill: mine.tail,
+             gloss: endingGloss(mine.tail) || shortMeaning(g.ru, 90),
+             sentence: mine.ex.fu || mine.ex.ja, ru: mine.ex.ru || "" },
+      prompt: "<div class='big' style='font-size:26px'>" + fu(mine.head) + "<span class='blank'>＿＿＿</span></div>" +
+              "<div class='answer-field' style='font-size:16px'>" + esc(mine.ex.ru || "") + "</div>" +
+              "<div class='prompt-sub'>" + esc(g.pattern) + " — " + shortMeaning(g.ru, 70) + "</div>",
+      question: "Допишите конец предложения канами",
+      expected: fu(mine.tail),
+      check: function (value) {
+        var v = JLPT.normKana(String(value || "").replace(/[。！？…、,．；;:：・\s]+$/g, ""));
+        if (!v) return false;
+        for (var i = 0; i < variants.length; i++) {
+          var want = variants[i];
+          if (!want) continue;
+          if (v === want) return true;
+          // Допустили всю фразу целиком вместо только окончания — но только если
+          // окончание длинное: короткое («る», «ます») сидит на хвосте у десятка других
+          // конструкций, и по нему нельзя принять чужую форму.
+          if (want.length >= 3 && v.length > want.length && v.slice(v.length - want.length) === want) return true;
+        }
+        return false;
+      },
+      explain: (mine.ex.fu || mine.ex.ja) + " — " + (mine.ex.ru || ""),
+      ask: mine.head, say: mine.ex.fu || mine.ex.ja
+    };
+  }
+
+  /* Тренажёр 文の組み立て: предложение разрезано на куски (ア・イ・ウ・エ), одно
+     место помечено ☆ — как в реальном задании экзамена. Разрезы готовы заранее в
+     data/gramchunks.js (их собирает build/build_gram_chunks.py по словам). */
+  function bareCompare(text) {
+    return plainText(cleanSentence(text)).replace(/[、,．．。！？…・\s]/g, "");
+  }
+  function gramBuildQuestion(entry, pool) {
+    var labels = ["ア", "イ", "ウ", "エ", "オ"];
+    var variants = [];
+    var ready = gramSplits[entry.data.id] || [];
+    ready.forEach(function (item) {
+      if (!item || !item.p || item.p.length < 3) return;
+      variants.push({ pieces: item.p, ru: item.r || "" });
+    });
+    if (!variants.length) {
+      // Запасной путь: готового разреза нет — пробуем разрезать прямо здесь.
+      var exs = (entry.data.ex || []).filter(function (x) {
+        return x && plainText(x.fu || x.ja).length >= 12;
+      }).sort(function (a, b) {
+        return plainText(b.fu || b.ja).length - plainText(a.fu || a.ja).length;
+      }).slice(0, 6);
+      exs.forEach(function (x) {
+        var src = x.fu || x.ja;
+        var pieces = orderChunks(src, 4);
+        if (!pieces || pieces.length < 4) pieces = orderChunks(src, 3);
+        if (pieces && pieces.length >= 3) variants.push({ pieces: pieces, ru: x.ru || "" });
+      });
+    }
+    if (!variants.length) return null;
+    var pick = variants[Math.floor(Math.random() * variants.length)];
+    var pieces = pick.pieces;
+    // Оригинальная строка примера нужна для озвучки: куски без знаков препинания.
+    var source = null;
+    (entry.data.ex || []).forEach(function (x) {
+      if (source) return;
+      if (bareCompare(x.fu || x.ja) === bareCompare(pieces.join(""))) source = x;
+    });
+    if (!source) return null;
+    var sentence = source.fu || source.ja;
+    var order = JLPT.shuffle(pieces.map(function (text, n) { return { text: text, label: labels[n] }; }));
+    var star = 1 + Math.floor(Math.random() * pieces.length);
+    return {
+      type: "order", key: entry.key, entry: entry,
+      prompt: "<div class='answer-field' style='font-size:17px'>" + esc(source.ru || pick.ru || "") + "</div>" +
+              "<div class='prompt-sub'>куски этого же предложения; ☆ — место, о котором спрашивают</div>",
+      question: "Соберите предложение по порядку",
+      frags: order.map(function (f, n) { return { id: "k" + n, text: f.text, label: f.label }; }),
+      answer: pieces, star: star,
+      expected: fu(cleanSentence(sentence)),
+      translation: source.ru || pick.ru || "",
+      say: sentence, ask: "",
+      check: function (seq) {
+        if (!seq || seq.length !== pieces.length) return false;
+        for (var n = 0; n < pieces.length; n++) if (seq[n] !== pieces[n]) return false;
+        return true;
+      }
+    };
+  }
+
+  var hintsPos = null;   // русские названия тем грамматики (заполняется перед сессией)
+  var gramSplits = {};   // готовые разрезы примеров грамматики (data/gramchunks.js)
   /* Подсказки в прописи иероглифов: "ghost" — весь иероглиф серым образцом,
      "next" — только та черточка, которую нужно вести сейчас, "none" — по памяти.
      Выбор делает страница тренажёра (чипы «подсказки в прописи»). */
@@ -1063,7 +1570,7 @@
   var MIX_PLAN = {
     vocab: ["choice-ru", "choice-jp", "reading", "example-blank", "pos"],
     kanji: ["kanji-reading", "kanji-meaning", "kanji-word", "kanji-strokes"],
-    grammar: ["gram-meaning", "gram-pattern", "gram-example", "gram-blank"]
+    grammar: ["gram-build", "gram-blank", "gram-confuse", "gram-fix", "gram-example", "gram-pattern"]
   };
   var MIX_LABEL = {
     "choice-ru": "значение", "choice-jp": "слово по значению", reading: "чтение",
@@ -1072,7 +1579,9 @@
     "kanji-reading": "чтение кандзи", "kanji-meaning": "значение кандзи",
     "kanji-word": "чтение в слове", "kanji-strokes": "черточки", "kanji-kanatype": "написать кандзи",
     "gram-meaning": "смысл конструкции", "gram-pattern": "конструкция",
-    "gram-example": "определить конструкцию", "gram-blank": "пропуск"
+    "gram-example": "определить конструкцию", "gram-blank": "пропуск",
+    "gram-confuse": "похожие конструкции", "gram-fix": "найти ошибку",
+    "gram-build": "собрать предложение", "gram-say": "дописать форму"
   };
   /* ------------------------------------- конструктор предложения -------- */
   // Плитки-слова prepared build_puzzles.py: склейка плиток равна предложению без скобок
@@ -1522,6 +2031,127 @@
           drawAll();
         };
         mount._tilesCheck = checkTiles;
+        return;
+      }
+      if (q.type === "order") {
+        /* 文の組み立て: куски предложения с метками ア・イ・ウ・エ встают в клетки
+           по порядку; клетка со ☆ — та, о которой спрашивают на экзамене. */
+        var placed = [];
+        var settled = false;
+        renderShell(
+          "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
+            esc(q.question) + sayBtn(q.ask, "inline") + "</div>" + q.prompt +
+          "<div class='order-build'>" +
+            "<div class='order-slots' id='slots'></div>" +
+            "<div class='order-frags' id='frags'></div>" +
+          "</div>" +
+          "<div class='row' style='margin-top:14px'>" +
+            "<button class='btn' id='check'>Проверить</button>" +
+          "</div><div id='fb'></div>"
+        );
+        var slotsEl = document.getElementById("slots");
+        var fragsEl = document.getElementById("frags");
+
+        function firstFree() {
+          for (var i = 0; i < q.answer.length; i++) if (!placed[i]) return i;
+          return -1;
+        }
+        function drawSlots() {
+          slotsEl.innerHTML = q.answer.map(function (unusedText, i) {
+            var piece = placed[i];
+            return "<div class='order-slot" + (q.star === i + 1 ? " star" : "") + "'>" +
+              "<span class='order-no'>" + (q.star === i + 1 ? "☆" : String(i + 1)) + "</span>" +
+              (piece ? "<button class='frag placed' data-p='" + i + "'>" + fu(piece.text) + "</button>"
+                     : "<span class='order-hint'>сюда кусок</span>") +
+              "</div>";
+          }).join("");
+          Array.prototype.forEach.call(slotsEl.querySelectorAll("[data-p]"), function (b) {
+            b.onclick = function () {
+              if (settled) return;
+              placed[parseInt(b.getAttribute("data-p"), 10)] = null;
+              drawAll();
+            };
+          });
+        }
+        function drawFrags() {
+          fragsEl.innerHTML = q.frags.map(function (f) {
+            var used = placed.some(function (p) { return p && p.id === f.id; });
+            return "<button class='frag" + (used ? " used" : "") + "' data-f='" + f.id + "'>" +
+                   "<span class='frag-label'>" + esc(f.label) + "</span>" + fu(f.text) + "</button>";
+          }).join("");
+          Array.prototype.forEach.call(fragsEl.querySelectorAll("[data-f]"), function (b) {
+            b.onclick = function () {
+              if (settled) return;
+              var id = b.getAttribute("data-f");
+              if (placed.some(function (p) { return p && p.id === id; })) return;
+              var at = firstFree();
+              if (at < 0) return;
+              var frag = q.frags.filter(function (f) { return f.id === id; })[0];
+              if (frag) placed[at] = frag;
+              drawAll();
+            };
+          });
+        }
+        function drawAll() { drawSlots(); drawFrags(); }
+        drawAll();
+
+        function checkOrder() {
+          if (settled) return;
+          var seq = placed.map(function (p) { return p ? p.text : ""; });
+          if (!seq.join("").length) {
+            document.getElementById("fb").innerHTML = explainHtml(
+              [{ cls: "why", label: "подсказка", html: esc("Сначала поставьте хотя бы один кусок.") }]);
+            return;
+          }
+          settled = true;
+          var ok = !!q.check(seq);
+          gradeAnswer(q.entry, ok);
+          if (ok) { right++; streak++; } else { wrong++; mistakes.push(q); streak = 0; }
+          answered.push({ key: q.key, ok: ok });
+          bestStreak = Math.max(bestStreak, streak);
+          JLPT.beep(ok ? "ok" : "no");
+          autoSay(q.say);
+          var g = q.entry && q.entry.data ? q.entry.data : null;
+          var lines = [{ cls: "right", label: "правильное предложение", html: q.expected, say: q.say },
+                       { cls: "why", label: "перевод", html: esc(q.translation || "") },
+                       { cls: "main", label: "на месте ☆ стоит", html: fu(q.answer[q.star - 1]) }];
+          if (g) lines.push({ cls: "why", label: "конструкция",
+            html: esc(g.pattern + " — " + shortMeaning(g.ru, 90)) });
+          var compare = q.answer.map(function (text, i) {
+            var good = seq[i] === text;
+            return "<span class='frag small " + (good ? "ok" : "no") + "'>" + fu(text) + "</span>";
+          }).join("");
+          document.getElementById("fb").innerHTML =
+            "<div class='feedback " + (ok ? "ok" : "no") + "'>" +
+            (ok ? "Верно — порядок кусков правильный." : "Порядок кусков не совпал.") + "</div>" +
+            explainHtml(lines) +
+            "<div class='order-compare'><span class='count'>проверка по кускам:</span>" + compare + "</div>" +
+            keepCardBtn(q) +
+            "<div class='row' style='margin-top:14px'>" + sayBtn(q.say) +
+            "<button class='btn' id='next'>Далее →</button></div>";
+          wireKeepCard(q);
+          Array.prototype.forEach.call(document.querySelectorAll(".order-build .frag"), function (b) {
+            b.disabled = true;
+          });
+          document.getElementById("check").disabled = true;
+          var next = document.getElementById("next");
+          next.onclick = function () { idx++; renderQuestion(); };
+          next.focus();
+        }
+        document.getElementById("check").onclick = checkOrder;
+
+        mount._flip = null; mount._type = null; mount._answer = null;
+        mount._orderSet = function (texts) {
+          placed = [];
+          var free = q.frags.slice();
+          texts.forEach(function (text, i) {
+            for (var k = 0; k < free.length; k++) {
+              if (free[k].text === text) { placed[i] = free[k]; free.splice(k, 1); break; }
+            }
+          });
+          drawAll();
+        };
+        mount._orderCheck = checkOrder;
         return;
       }
       if (q.type === "trace") {
@@ -2016,9 +2646,11 @@
   JLPT.train = function (cfg, mount) {
     var loads = [Promise.resolve(JLPT.hints ? JLPT.hints() : null)];
     if (cfg.scope === "kanji" && JLPT.strokes) loads.push(JLPT.strokes());
+    if (cfg.scope === "grammar" && JLPT.grammarChunkData) loads.push(JLPT.grammarChunkData());
     Promise.all(loads).then(function (parts) {
       var hintsData = parts[0];
       if (hintsData && hintsData.pos) hintsPos = hintsData.pos;
+      if (parts[1] && cfg.scope === "grammar") gramSplits = parts[1];
       startSession(cfg, mount);
     });
   };

@@ -64,6 +64,25 @@
     return loadChunk("journeymaps").catch(function () { return null; });
   };
 
+  /* Готовые разрезы примеров грамматики на куски (тренажёр «Собери предложение»).
+     Разрезы собранные build/build_gram_chunks.py: граница никогда не внутри слова. */
+  let gramChunksData = null, gramChunksPromise = null;
+  JLPT.grammarChunkData = function () {
+    if (gramChunksData) return Promise.resolve(gramChunksData);
+    if (!gramChunksPromise) {
+      gramChunksPromise = loadChunk("gramchunks").then(function (data) {
+        gramChunksData = data || {};
+        gramChunksPromise = null;
+        return gramChunksData;
+      }).catch(function () {
+        gramChunksData = {};
+        gramChunksPromise = null;
+        return gramChunksData;
+      });
+    }
+    return gramChunksPromise;
+  };
+
   /* Порядок черточек иероглифов (геометрия KanjiVG, чанк data/strokes.js). Нужен
      режиму «Пропись иероглифа» и превью порядка черточек в карточках кандзи. */
   let strokesData = null, strokesPromise = null;
