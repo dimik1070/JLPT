@@ -389,7 +389,7 @@
   const MAX_BOX = BOX_SECONDS.length - 1;
 
   function defaults() {
-    return { items: {}, sessions: [], settings: { sound: true, voice: true, autosay: true, speech: true, rate: 1 }, created: Date.now() };
+    return { items: {}, sessions: [], settings: { sound: true, voice: true, autosay: true, speech: true, rate: 1, level: "N4" }, created: Date.now() };
   }
   let state = defaults();
   try {
@@ -399,7 +399,7 @@
       state = Object.assign(defaults(), parsed);
       state.items = state.items || {};
       state.sessions = state.sessions || [];
-      state.settings = Object.assign({ sound: true, voice: true, autosay: true, speech: true, rate: 1 }, state.settings || {});
+      state.settings = Object.assign({ sound: true, voice: true, autosay: true, speech: true, rate: 1, level: "N4" }, state.settings || {});
     }
   } catch (e) { state = defaults(); }
 
@@ -413,6 +413,32 @@
     reset: function () { state = defaults(); store.save(); }
   };
   JLPT.store = store;
+
+  /* ------------------------------------------------ выбранный уровень ----
+     На всём сайте один активный уровень: слова, кандзи, грамматика, карта пути и
+     тренажёр показывают только его. Выбор хранится рядом с прогрессом, поэтому
+     приложение помнит его между запусками. N5 — фундамент, N4 — основной материал. */
+  const LEVELS = ["N5", "N4"];
+  const levelWatchers = [];
+  function levelNow() {
+    const v = state.settings.level;
+    return LEVELS.indexOf(v) >= 0 ? v : "N4";
+  }
+  JLPT.LEVELS = LEVELS.slice();
+  JLPT.level = levelNow;
+  JLPT.levelName = function (lv) { return lv === "N5" ? "N5 · основы" : "N4 · основной"; };
+  // карта пути этого же уровня: id карты в data/journeymaps.js
+  JLPT.mapId = function (lv) { return (lv || levelNow()) === "N5" ? "n5" : "n4"; };
+  JLPT.setLevel = function (lv) {
+    if (LEVELS.indexOf(lv) < 0) return levelNow();
+    if (state.settings.level === lv) return lv;
+    state.settings.level = lv;
+    store.save();
+    levelWatchers.forEach(function (fn) { try { fn(lv); } catch (e) { /* подписчик не важен */ } });
+    return lv;
+  };
+  JLPT.onLevel = function (fn) { if (typeof fn === "function") levelWatchers.push(fn); };
+
   JLPT.item = function (key) {
     return state.items[key] || (state.items[key] = {
       box: 0, seen: 0, correct: 0, wrong: 0, last: 0, due: 0

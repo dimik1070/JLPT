@@ -800,7 +800,7 @@
         // Что за иероглиф: readings и перевод нужны прямо на доске прописи,
         // иначе непонятно, что именно человек рисует.
         ru: k.ru, on: k.on || [], kun: k.kun || [], ask: firstReading(k),
-        question: "Пропишите иероглиф " + k.char + " по черточкам: начните с " +
+        question: "Пропишите этот иероглиф по черточкам: начните с " +
                   (k.strokes || strokes.length) + "-черточной записи",
         tag: "пропись · " + strokes.length + " черточек",
         expected: "<ruby>" + esc(k.char) + "</ruby> — " + esc(k.ru),

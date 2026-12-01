@@ -39,6 +39,44 @@
     }).join("") + "</div>";
   }
 
+  /* ------------------------------------------------- один уровень ---------
+     Уровень выбран один на весь сайт: N5 или N4. Лексика, кандзи, грамматика,
+     карта пути и тренажёр показывают только материал этого уровня, а в шапке
+     рядом с «日本語» видно, какой уровень сейчас. Выбор сохраняется в настройках. */
+  var logoLevel = document.getElementById("logo-level");
+  var levelSwitch = document.getElementById("level-switch");
+  var menuLevel = document.getElementById("menu-level");
+  var LEVEL_TAB = { N5: "Уровень N5", N4: "Уровень N4" };
+  var LEVEL_SHORT = { N5: "N5", N4: "N4" };
+  var LEVEL_MENU = { N5: "N5 · основы", N4: "N4 · экзамен" };
+  var currentTop = "home";
+
+  function levelChips(labels, attr) {
+    var lv = JLPT.level();
+    return JLPT.LEVELS.map(function (x) {
+      return "<button class='chip" + (x === lv ? " active" : "") + "' data-" + attr + "='" + x + "'>" +
+        esc(labels[x] || x) + "</button>";
+    }).join("");
+  }
+  // вкладки уровня на странице раздела (тот же вид, что и остальные вкладки)
+  function levelTabs(labels) {
+    return "<div class='subtabs level-tabs'>" + levelChips(labels || LEVEL_TAB, "lv") + "</div>";
+  }
+  function wireLevels() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-lv]"), function (b) {
+      b.onclick = function () { JLPT.setLevel(b.getAttribute("data-lv")); };
+    });
+  }
+  function paintLevel() {
+    var lv = JLPT.level();
+    if (logoLevel) logoLevel.textContent = lv;
+    if (levelSwitch) levelSwitch.innerHTML = levelChips(LEVEL_SHORT, "lv");
+    if (menuLevel) menuLevel.innerHTML = "<span class='menu-level-label'>уровень</span>" +
+      levelChips(LEVEL_MENU, "lv");
+    document.title = "日本語 " + lv + " — японский язык: слова, кандзи, грамматика";
+    wireLevels();
+  }
+
   /* Сворачиваемая панель фильтров: summary показывает, что сейчас выбрано. */
   function filterPanel(title, chosen, body, open) {
     return "<details class='filters-box'" + (open ? " open" : "") + ">" +
@@ -280,41 +318,72 @@
 
   /* ------------------------------------------------- home --------------- */
   function pageHome() {
+    var lv = JLPT.level();
     setHTML(appEl, "<div class='empty'>Загрузка…</div>");
-    Promise.all([JLPT.meta(), JLPT.vocab(), JLPT.kanji(), JLPT.grammar()]).then(function (res) {
-      var meta = res[0], words = res[1], kanji = res[2], grammar = res[3];
+    Promise.all([JLPT.meta(), JLPT.vocabByLevel(lv), JLPT.kanji(), JLPT.grammar(), JLPT.journeyData()]).then(function (res) {
+      var meta = res[0], words = res[1] || [], kanjiAll = res[2], gramAll = res[3], journey = res[4];
+      var kanji = kanjiAll.filter(function (k) { return k.level === lv; });
+      var grammar = gramAll.filter(function (g) { return g.level === lv; });
       var st = JLPT.stats();
       var daily = JLPT.pick(words, 4);
       var dueCount = 0;
       words.forEach(function (v) { if (JLPT.isDue("w:" + v.id)) dueCount++; });
 
+      // где вы сейчас на карте пути этого же уровня
+      var map = ((journey && journey.maps) || []).filter(function (m) { return m.level === lv; })[0];
+      var journeyLine = "";
+      if (map && (map.stops || []).length) {
+        var jstore = JLPT.journeyStore ? JLPT.journeyStore() : null;
+        var jstops = jstore ? (jstore.stops || {}) : {};
+        var at = 0;
+        map.stops.forEach(function (s, i) { if (jstore && s.id === jstore.stop) at = i; });
+        var stop = map.stops[at];
+        var passed = map.stops.filter(function (s) {
+          return JLPT.journeyMath && JLPT.journeyMath.progressOf(s, jstops[s.id]) >= 100;
+        }).length;
+        journeyLine = "<div class='grid cols-1' style='margin-top:14px'><a class='card link' href='#/journey?stop=" +
+          encodeURIComponent(stop.id) + "'><h3>" + stop.emoji + " Путь " + lv + ": остановка " + (at + 1) +
+          " · " + esc(stop.kanji) + " <span class='count'>" + esc(stop.ru) + " · " + esc(stop.romaji) + "</span></h3>" +
+          "<p>" + stopsPhrase(map.stops.length) + " уровня " + lv + ", пройдено " + passed +
+          ". На остановке " + (stop.words || []).length + " слов, " + (stop.kanjiChars || []).length +
+          " кандзи и " + (stop.grammar || []).length + " конструкций.</p></a></div>";
+      }
+
       setHTML(appEl,
         "<section class='hero'>" +
-          "<h1>日本語 N4 · японский по базе JLPT</h1>" +
-          "<p>1304 слова уровней N5+N4, " + kanji.length + " иероглифов и " + grammar.length +
-          " грамматических конструкций с примерами и русскими переводами — и тренажёр, который возвращает то, что вы забываете.</p>" +
+          "<h1>日本語 " + lv + " · японский по базе JLPT</h1>" +
+          "<p>Сейчас открыт уровень " + lv + ": " + words.length + " слов, " + kanji.length +
+          " иероглифов и " + grammar.length + " грамматических конструкций с примерами и русскими " +
+          "переводами. Весь запас базы — " + meta.counts.vocab + " слов и " + meta.counts.grammar +
+          " конструкций уровней N5 и N4.</p>" +
           "<div class='hero-stats'>" +
-            "<div class='stat'><b>" + words.length + "</b><span>слов</span></div>" +
-            "<div class='stat'><b>" + kanji.length + "</b><span>кандзи</span></div>" +
-            "<div class='stat'><b>" + grammar.length + "</b><span>конструкций</span></div>" +
-            "<div class='stat'><b>" + meta.counts.examples + "</b><span>примеров</span></div>" +
+            "<div class='stat'><b>" + words.length + "</b><span>слов " + lv + "</span></div>" +
+            "<div class='stat'><b>" + kanji.length + "</b><span>кандзи " + lv + "</span></div>" +
+            "<div class='stat'><b>" + grammar.length + "</b><span>конструкций " + lv + "</span></div>" +
+            "<div class='stat'><b>" + st.items + "</b><span>уже тренировали</span></div>" +
           "</div>" +
           "<div class='row' style='margin-top:18px'>" +
+            levelTabs({ N5: "материал N5", N4: "материал N4" }) +
+          "</div>" +
+          "<div class='row' style='margin-top:12px'>" +
             "<a class='btn pink' href='#/train'>Начать тренировку</a>" +
             "<a class='btn ghost' href='#/words'>Смотреть слова</a>" +
+            "<a class='btn ghost' href='#/profile'>Профиль и настройки</a>" +
           "</div>" +
         "</section>" +
 
-        "<section class='section'><h2>Что внутри</h2>" +
-        "<p class='sub'>База для JLPT N4: сначала N5 как фундамент, затем весь материал N4.</p>" +
+        "<section class='section'><h2>Что внутри уровня " + lv + "</h2>" +
+        "<p class='sub'>" + (lv === "N5"
+          ? "N5 — фундамент: базовые слова, кандзи и конструкции. По ним же идёт карта пути, и тренажёр берёт только этот уровень."
+          : "N4 — материал экзамена: лексика, кандзи и грамматика уровня N4. Уровень N5 доступен переключателем сверху.") + "</p>" +
         "<div class='grid cols-3'>" +
-          "<a class='card link' href='#/words'><h3>Слова</h3><p>" + words.length + " слов: кандзи, кана, ромадзи, часть речи, перевод и примеры.</p></a>" +
-          "<a class='card link' href='#/kanji'><h3>Кандзи</h3><p>" + kanji.length + " иероглифов: чтения, значения, черточки, слова с этим кандзи.</p></a>" +
-          "<a class='card link' href='#/grammar'><h3>Грамматика</h3><p>" + grammar.length + " конструкций: образование, значение, темы, примеры.</p></a>" +
-        "</div></section>" +
+          "<a class='card link' href='#/words'><h3>Слова " + lv + "</h3><p>" + words.length + " слов: кандзи, кана, ромадзи, часть речи, перевод и примеры.</p></a>" +
+          "<a class='card link' href='#/kanji'><h3>Кандзи " + lv + "</h3><p>" + kanji.length + " иероглифов: чтения, значения, черточки, слова с этим кандзи.</p></a>" +
+          "<a class='card link' href='#/grammar'><h3>Грамматика " + lv + "</h3><p>" + grammar.length + " конструкций: образование, значение, темы, примеры.</p></a>" +
+        "</div>" + journeyLine + "</section>" +
 
         "<section class='section'><h2>Тренировка запоминания</h2>" +
-        "<p class='sub'>20 режимов: карточки (их можно переворачивать обратно к иероглифу), выбор перевода, чтение кандзи, аудирование, определения конструкции в предложении. После ответа — пояснение: правильный ответ, подсказка из базы и пример.</p>" +
+        "<p class='sub'>28 режимов уровня " + lv + ": карточки (их можно переворачивать обратно к иероглифу), выбор перевода, чтение кандзи, аудирование, похожие конструкции, поиск ошибки и сборка предложения — как в блоке 言語知識(文法・読解) на экзамене. После ответа — пояснение: правильный ответ, подсказка из базы и пример.</p>" +
         "<div class='grid cols-3'>" +
           modeCard("vocab", "flash") + modeCard("vocab", "reading") + modeCard("kanji", "kanji-reading") +
         "</div>" +
@@ -325,7 +394,7 @@
           "<a class='btn' href='#/train'>Все режимы</a>" +
         "</div></section>" +
 
-        "<section class='section'><h2>Слова дня</h2>" +
+        "<section class='section'><h2>Слова дня · " + lv + "</h2>" +
         "<div class='grid cols-2'>" + daily.map(cardWord).join("") + "</div>" +
         "<div class='row' style='margin-top:14px'><button class='btn ghost' id='shuffle'>Другие четыре слова</button></div>" +
         "</section>" +
@@ -340,6 +409,7 @@
           holder.innerHTML = fresh;
         }
       };
+      wireLevels();
     });
   }
 
@@ -352,30 +422,30 @@
   }
 
   /* ------------------------------------------------- words page --------- */
-  var wordFilters = { level: "", pos: "", q: "", limit: 40, sort: "reading", group: "list", stop: "", blockLimit: 25 };
+  var wordFilters = { pos: "", q: "", limit: 40, sort: "reading", group: "list", stop: "", blockLimit: 25 };
   var WORD_BLOCK_LIMITS = [12, 25, 50, 0];
   var WORD_SORTS = [
     ["reading", "по чтению (японский порядок)"],
     ["word", "по иероглифу"],
     ["ru", "по русскому переводу"],
-    ["romaji", "по ромадзи"],
-    ["level", "по уровню N5 → N4"]
+    ["romaji", "по ромадзи"]
   ];
   function pageWords(preset) {
+    if (preset && preset.level) JLPT.setLevel(preset.level);
+    var lv = JLPT.level();
     setHTML(appEl, "<div class='empty'>Загрузка словаря…</div>");
-    Promise.all([JLPT.vocab(), JLPT.journeyData()]).then(function (res) {
-      var all = res[0], journey = res[1];
+    Promise.all([JLPT.vocabByLevel(lv), JLPT.journeyData()]).then(function (res) {
+      var all = res[0] || [], journey = res[1];
       var stopsOn = !!(journey && (journey.maps || []).length);
       var posList = {};
       all.forEach(function (v) { (v.pos || []).forEach(function (p) { posList[p] = (posList[p] || 0) + 1; }); });
       var posKeys = Object.keys(posList).sort(function (a, b) { return posList[b] - posList[a]; });
-      if (preset && preset.level) wordFilters.level = preset.level;
       if (preset && preset.group) wordFilters.group = preset.group;
       if (preset && preset.stop) wordFilters.stop = preset.stop;
       if (!stopsOn) wordFilters.group = "list";
       var byStops = stopsOn && wordFilters.group === "stops";
-      // уровень задает карту: N5 — карта N5, N4 — карта N4, «все слова» — обе карты
-      var blockMap = wordFilters.level === "N5" ? "n5" : wordFilters.level === "N4" ? "n4" : "";
+      // блоки соответствуют карте пути того же уровня, что открыт сейчас
+      var blockMap = JLPT.mapId(lv);
 
       var sortLabel = (WORD_SORTS.filter(function (s) { return s[0] === wordFilters.sort; })[0] || WORD_SORTS[0])[1];
       var posLabel = wordFilters.pos ? wordFilters.pos : "все части речи";
@@ -384,11 +454,11 @@
                  : "по " + wordFilters.limit);
 
       setHTML(appEl,
-        "<section class='section'><h2>Слова N5 + N4</h2>" +
-        "<p class='sub'>Поиск по кандзи, кане, ромадзи и русскому переводу." +
+        "<section class='section'><h2>Слова уровня " + lv + "</h2>" +
+        "<p class='sub'>" + all.length + " слов уровня " + lv + ". Поиск по кандзи, кане, ромадзи и русскому переводу." +
         (stopsOn ? " Режим «блоками по остановкам» показывает словарь так же, как он разложен на карте «Путешествия»." : "") +
         "</p>" +
-        subtabs([["", "Все слова"], ["N5", "Уровень N5"], ["N4", "Уровень N4"]], wordFilters.level, "l") +
+        levelTabs() +
         (stopsOn ? subtabs(GROUP_TABS, wordFilters.group, "grp") : "") +
         "<div class='filters'>" +
           "<input class='input' id='q' placeholder='есть, 食べる, taberu…' value=" + JSON.stringify(wordFilters.q) + ">" +
@@ -415,7 +485,7 @@
                 "<select class='input' id='limit'>" + [40, 100, 200, 400].map(function (n) {
                   return "<option value='" + n + "'" + (wordFilters.limit === n ? " selected" : "") + ">по " + n + "</option>";
                 }).join("") + "</select>")) +
-          "<a class='btn ghost' href='#/train?scope=vocab&level=" + (wordFilters.level || "") + "'>К тренажёру</a>",
+          "<a class='btn ghost' href='#/train?scope=vocab&level=" + lv + "'>К тренажёру " + lv + "</a>",
           false) +
         "<div id='list'></div></section>");
 
@@ -432,7 +502,6 @@
         var q = wordFilters.q.trim().toLowerCase();
         var qn = JLPT.normRomaji(q);
         return all.filter(function (v) {
-          if (wordFilters.level && v.level !== wordFilters.level) return false;
           if (wordFilters.pos && (v.pos || []).indexOf(wordFilters.pos) < 0) return false;
           if (!q) return true;
           if (v.word.indexOf(q) >= 0 || v.reading.indexOf(q) >= 0) return true;
@@ -454,11 +523,6 @@
           arr.sort(function (a, b) { return String(a.romaji || "").localeCompare(String(b.romaji || "")); });
         } else if (s === "ru") {
           arr.sort(function (a, b) { return String(a.ru || "").localeCompare(String(b.ru || ""), "ru"); });
-        } else if (s === "level") {
-          arr.sort(function (a, b) {
-            return String(a.level).localeCompare(String(b.level)) ||
-                   (a.reading < b.reading ? -1 : a.reading > b.reading ? 1 : 0);
-          });
         }
         return arr;
       }
@@ -508,19 +572,11 @@
       Array.prototype.forEach.call(document.querySelectorAll("[data-grp]"), function (b) {
         b.onclick = function () { wordFilters.group = b.getAttribute("data-grp"); pageWords(); };
       });
-      Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) {
-        b.onclick = function () {
-          wordFilters.level = b.getAttribute("data-l");
-          Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (x) {
-            x.classList.toggle("active", x === b);
-          });
-          restart();
-        };
-      });
+      wireLevels();
       document.getElementById("drill").onclick = function () {
         var rows = filtered();
         if (!rows.length) return;
-        location.hash = "#/train?scope=vocab&level=" + (wordFilters.level || "") + "&keys=" +
+        location.hash = "#/train?scope=vocab&level=" + lv + "&keys=" +
           encodeURIComponent(rows.map(function (v) { return v.id; }).join(","));
       };
       draw();
@@ -528,35 +584,39 @@
   }
 
   /* ------------------------------------------------- kanji page --------- */
-  var kanjiFilters = { level: "", q: "", limit: 60, sort: "level", rad: "", group: "list", stop: "", blockLimit: 60 };
+  var kanjiFilters = { src: "", q: "", limit: 60, sort: "level", rad: "", group: "list", stop: "", blockLimit: 60 };
   var KANJI_BLOCK_LIMITS = [12, 60, 250, 0];
   var KANJI_SORTS = [
-    ["level", "по уровню (N5 → N4)"],
+    ["level", "по порядку списка JLPT"],
     ["strokes", "по числу черточек"],
     ["freq", "по частотности в японском"],
     ["radical", "по радикалу"],
     ["ru", "по русскому значению"]
   ];
+  var KANJI_SRC = [["", "все иероглифы уровня"], ["core", "только из списка JLPT"]];
   function pageKanji(preset) {
+    if (preset && preset.level) JLPT.setLevel(preset.level);
+    if (preset && preset.src !== undefined) kanjiFilters.src = preset.src;
+    var lv = JLPT.level();
     setHTML(appEl, "<div class='empty'>Загрузка кандзи…</div>");
     Promise.all([JLPT.kanji(), JLPT.journeyData()]).then(function (res) {
-      var all = res[0], journey = res[1];
+      var all = (res[0] || []).filter(function (k) { return k.level === lv; }), journey = res[1];
       var stopsOn = !!(journey && (journey.maps || []).length);
-      if (preset && preset.level) kanjiFilters.level = preset.level;
       if (preset && preset.group) kanjiFilters.group = preset.group;
       if (preset && preset.stop) kanjiFilters.stop = preset.stop;
       if (!stopsOn) kanjiFilters.group = "list";
       var byStops = stopsOn && kanjiFilters.group === "stops";
-      var blockMap = kanjiFilters.level === "N5" ? "n5" : kanjiFilters.level === "N4" ? "n4" : "";
+      var blockMap = JLPT.mapId(lv);
 
       var ksortLabel = (KANJI_SORTS.filter(function (s) { return s[0] === kanjiFilters.sort; })[0] || KANJI_SORTS[0])[1];
+      var srcLabel = (KANJI_SRC.filter(function (s) { return s[0] === kanjiFilters.src; })[0] || KANJI_SRC[0])[1];
       setHTML(appEl,
-        "<section class='section'><h2>Кандзи</h2>" +
-        "<p class='sub'>253 иероглифа из списков N5 и N4 и " + all.filter(function (k) { return !k.core; }).length +
-        " тех, что встречаются в лексике N4." +
+        "<section class='section'><h2>Кандзи уровня " + lv + "</h2>" +
+        "<p class='sub'>" + all.filter(function (k) { return k.core; }).length + " иероглифов из официального списка " + lv +
+        " и " + all.filter(function (k) { return !k.core; }).length +
+        " тех, что встречаются в лексике " + lv + "." +
         (stopsOn ? " Режим «блоками по остановкам» разкладывает иероглифы по карте «Путешествия»." : "") + "</p>" +
-        subtabs([["", "Все кандзи"], ["N5", "Уровень N5"], ["N4", "Уровень N4"], ["core", "Только из списка JLPT"]],
-          kanjiFilters.level, "l") +
+        levelTabs() +
         (stopsOn ? subtabs(GROUP_TABS, kanjiFilters.group, "grp") : "") +
         "<div class='filters'>" +
           "<input class='input' id='q' placeholder='иероглиф, чтение или значение' value=" + JSON.stringify(kanjiFilters.q) + ">" +
@@ -566,9 +626,13 @@
           "<span class='count' id='count'></span>" +
         "</div>" +
         filterPanel("Фильтры и сортировка",
-          ksortLabel + " · " + (byStops
+          srcLabel + " · " + ksortLabel + " · " + (byStops
             ? "блоками: " + (kanjiFilters.stop ? stopLabel(journey, kanjiFilters.stop) : "все остановки")
             : "по " + kanjiFilters.limit),
+          group("показывать",
+            "<select class='input' id='src'>" + KANJI_SRC.map(function (s) {
+              return "<option value='" + s[0] + "'" + (kanjiFilters.src === s[0] ? " selected" : "") + ">" + esc(s[1]) + "</option>";
+            }).join("") + "</select>") +
           group("сортировка",
             "<select class='input' id='sort'>" + KANJI_SORTS.map(function (s) {
               return "<option value='" + s[0] + "'" + (kanjiFilters.sort === s[0] ? " selected" : "") + ">" + esc(s[1]) + "</option>";
@@ -577,8 +641,8 @@
             ? group("остановка", stopSelectHtml(journey, blockMap, kanjiFilters.stop)) +
               group("карточек в блоке", "<select class='input' id='blimit'>" +
                 blockLimitsHtml(KANJI_BLOCK_LIMITS, kanjiFilters.blockLimit) + "</select>")
-            : group("показывать",
-                "<select class='input' id='limit'>" + [60, 120, 250, 725].map(function (n) {
+            : group("сколько сразу",
+                "<select class='input' id='limit'>" + [60, 120, 250, all.length].map(function (n) {
                   return "<option value='" + n + "'" + (kanjiFilters.limit === n ? " selected" : "") + ">по " + n + "</option>";
                 }).join("") + "</select>")) +
           group("радикал",
@@ -587,19 +651,19 @@
               .sort().map(function (r) {
                 return "<option value='" + esc(r) + "'" + (kanjiFilters.rad === r ? " selected" : "") + ">" + esc(r) + "</option>";
               }).join("") + "</select>") +
-          "<a class='btn ghost' href='#/train?scope=kanji'>К тренажёру</a>",
+          "<a class='btn ghost' href='#/train?scope=kanji&level=" + lv + "'>К тренажёру " + lv + "</a>",
           false) +
         "<div id='list'></div></section>");
 
       var qEl = document.getElementById("q"), listEl = document.getElementById("list"), countEl = document.getElementById("count");
       var sortEl = document.getElementById("sort"), limitEl = document.getElementById("limit"), radEl = document.getElementById("rad");
       var stopEl = document.getElementById("stop"), blimitEl = document.getElementById("blimit");
+      var srcEl = document.getElementById("src");
       function filtered() {
         var q = kanjiFilters.q.trim().toLowerCase();
         return all.filter(function (k) {
-          if (kanjiFilters.level === "core" && !k.core) return false;
+          if (kanjiFilters.src === "core" && !k.core) return false;
           if (kanjiFilters.rad && k.radical !== kanjiFilters.rad) return false;
-          if (kanjiFilters.level && kanjiFilters.level !== "core" && k.level !== kanjiFilters.level) return false;
           if (!q) return true;
           if (k.char.indexOf(q) >= 0) return true;
           if ((k.on || []).join(" ").toLowerCase().indexOf(q) >= 0) return true;
@@ -661,21 +725,15 @@
         blockShown = {}; draw();
       };
       radEl.onchange = function () { kanjiFilters.rad = radEl.value; restart(); };
+      if (srcEl) srcEl.onchange = function () { kanjiFilters.src = srcEl.value; restart(); };
       Array.prototype.forEach.call(document.querySelectorAll("[data-grp]"), function (b) {
         b.onclick = function () { kanjiFilters.group = b.getAttribute("data-grp"); pageKanji(); };
       });
-      Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) {
-        b.onclick = function () {
-          kanjiFilters.level = b.getAttribute("data-l");
-          Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (x) { x.classList.toggle("active", x === b); });
-          restart();
-        };
-      });
+      wireLevels();
       document.getElementById("drill").onclick = function () {
         var rows = filtered();
         if (!rows.length) return;
-        var level = (kanjiFilters.level === "core") ? "" : kanjiFilters.level;
-        location.hash = "#/train?scope=kanji&level=" + level + "&keys=" +
+        location.hash = "#/train?scope=kanji&level=" + lv + "&keys=" +
           encodeURIComponent(rows.map(function (k) { return k.char; }).join(","));
       };
       draw();
@@ -748,23 +806,24 @@
   }
 
   /* ------------------------------------------------- grammar page ------- */
-  var gramFilters = { level: "", tag: "", q: "", sort: "level", group: "list", stop: "" };
+  var gramFilters = { tag: "", q: "", sort: "level", group: "list", stop: "" };
   var GRAM_SORTS = [
-    ["level", "по уровню (N5 → N4)"],
+    ["level", "по порядку списка уровня"],
     ["pattern", "по конструкции"],
     ["ru", "по русскому значению"]
   ];
   function pageGrammar(preset) {
+    if (preset && preset.level) JLPT.setLevel(preset.level);
+    var lv = JLPT.level();
     setHTML(appEl, "<div class='empty'>Загрузка грамматики…</div>");
     Promise.all([JLPT.grammar(), JLPT.meta(), JLPT.journeyData()]).then(function (res) {
-      var all = res[0], meta = res[1], journey = res[2];
+      var all = (res[0] || []).filter(function (g) { return g.level === lv; }), meta = res[1], journey = res[2];
       var stopsOn = !!(journey && (journey.maps || []).length);
-      if (preset && preset.level) gramFilters.level = preset.level;
       if (preset && preset.group) gramFilters.group = preset.group;
       if (preset && preset.stop) gramFilters.stop = preset.stop;
       if (!stopsOn) gramFilters.group = "list";
       var byStops = stopsOn && gramFilters.group === "stops";
-      var blockMap = gramFilters.level === "N5" ? "n5" : gramFilters.level === "N4" ? "n4" : "";
+      var blockMap = JLPT.mapId(lv);
       var tagNames = {};
       meta.tags.forEach(function (t) { tagNames[t.tag] = t.ru; });
       var usedTags = {};
@@ -773,10 +832,10 @@
 
       var gsortLabel = (GRAM_SORTS.filter(function (s) { return s[0] === gramFilters.sort; })[0] || GRAM_SORTS[0])[1];
       setHTML(appEl,
-        "<section class='section'><h2>Грамматика N5 + N4</h2>" +
-        "<p class='sub'>" + all.length + " конструкций: образование, значение, темы и примеры с переводом." +
+        "<section class='section'><h2>Грамматика уровня " + lv + "</h2>" +
+        "<p class='sub'>" + all.length + " конструкций уровня " + lv + ": образование, значение, темы и примеры с переводом. Конструкции другого уровня доступны переключателем уровня." +
         (stopsOn ? " Режим «блоками по остановкам» разкладывает конструкции по карте «Путешествия»." : "") + "</p>" +
-        subtabs([["", "Все конструкции"], ["N5", "Уровень N5"], ["N4", "Уровень N4"]], gramFilters.level, "l") +
+        levelTabs() +
         (stopsOn ? subtabs(GROUP_TABS, gramFilters.group, "grp") : "") +
         "<div class='filters'>" +
           "<input class='input' id='q' placeholder='например: たい, はず, かな' value=" + JSON.stringify(gramFilters.q) + ">" +
@@ -799,7 +858,7 @@
               return "<option value='" + s[0] + "'" + (gramFilters.sort === s[0] ? " selected" : "") + ">" + esc(s[1]) + "</option>";
             }).join("") + "</select>") +
           (byStops ? group("остановка", stopSelectHtml(journey, blockMap, gramFilters.stop)) : "") +
-          "<a class='btn ghost' href='#/train?scope=grammar&level=" + (gramFilters.level || "") + "'>К тренажёру</a>",
+          "<a class='btn ghost' href='#/train?scope=grammar&level=" + lv + "'>К тренажёру " + lv + "</a>",
           false) +
         "<div id='list'></div></section>");
 
@@ -809,7 +868,6 @@
       function filtered() {
         var q = gramFilters.q.trim().toLowerCase();
         return all.filter(function (g) {
-          if (gramFilters.level && g.level !== gramFilters.level) return false;
           if (gramFilters.tag && (g.tags || []).indexOf(gramFilters.tag) < 0) return false;
           if (!q) return true;
           if (g.pattern.toLowerCase().indexOf(q) >= 0) return true;
@@ -857,17 +915,11 @@
       Array.prototype.forEach.call(document.querySelectorAll("[data-grp]"), function (b) {
         b.onclick = function () { gramFilters.group = b.getAttribute("data-grp"); pageGrammar(); };
       });
-      Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) {
-        b.onclick = function () {
-          gramFilters.level = b.getAttribute("data-l");
-          Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (x) { x.classList.toggle("active", x === b); });
-          draw();
-        };
-      });
+      wireLevels();
       document.getElementById("drill").onclick = function () {
         var rows = filtered();
         if (!rows.length) return;
-        location.hash = "#/train?scope=grammar&level=" + (gramFilters.level || "") + "&keys=" +
+        location.hash = "#/train?scope=grammar&level=" + lv + "&keys=" +
           encodeURIComponent(rows.map(function (g) { return g.id; }).join(","));
       };
       draw();
@@ -875,7 +927,7 @@
   }
 
   /* ------------------------------------------------- train page --------- */
-  var trainSel = { scope: "vocab", mode: "flash", level: "", count: 20, focus: "mix", kind: "all" };
+  var trainSel = { scope: "vocab", mode: "flash", count: 20, focus: "mix", kind: "all" };
   /* Подсказки в прописи иероглифов (режим «Пропись иероглифа»): образец — весь
      иероглиф, черточка — только нужная сейчас, по памяти — пустая клетка.
      Строгость решает, засчитывать ли черточку, оборванную на середине: строгая
@@ -900,12 +952,13 @@
   var KIND_LABEL = { all: "все режимы", drill: "тренировка", test: "тесты" };
 
   function pageTrain(query) {
+    if (query.level) JLPT.setLevel(query.level);
+    var lv = JLPT.level();
     if (query.scope) trainSel.scope = query.scope;
     trainSel.keys = query.keys ? query.keys.split(",").filter(Boolean) : null;
-    if (query.level) trainSel.level = query.level;
     if (query.mode && modeValid(trainSel.scope, query.mode)) trainSel.mode = query.mode;
     if (!modeValid(trainSel.scope, trainSel.mode)) trainSel.mode = "flash";
-    var scopeLabel = SCOPE_LABEL[trainSel.scope];
+    var scopeLabel = SCOPE_LABEL[trainSel.scope] + " · " + lv;
 
     function chips(attr, items, active) {
       return items.map(function (it) {
@@ -913,7 +966,6 @@
           "' data-" + attr + "='" + it[0] + "'>" + esc(it[1]) + "</button>";
       }).join("");
     }
-    var LEVELS = [["", "N5 + N4"], ["N5", "только N5"], ["N4", "только N4"]];
     var FOCUSES = [["mix", "смешанные"], ["new", "новые"], ["due", "к повторению"], ["weak", "слабые"]];
     var COUNTS = [[10, "10 вопросов"], [20, "20"], [40, "40"], [60, "60"], [100, "100"]];
     function labelOf(pairs, value, fallback) {
@@ -924,7 +976,7 @@
     function trainHint() {
       var hint = document.querySelector(".filters-box .hint");
       if (!hint) return;
-      hint.textContent = labelOf(LEVELS, trainSel.level, "N5 + N4") + " · " +
+      hint.textContent = "уровень " + lv + " · " +
         labelOf(FOCUSES, trainSel.focus, "смешанные") + " · " +
         labelOf(COUNTS, trainSel.count, "20");
     }
@@ -935,14 +987,14 @@
       "<section class='section train-top'>" +
       playStrip("to-modes", "другие режимы", "#/train") +
       subtabs([["vocab", "Слова"], ["kanji", "Кандзи"], ["grammar", "Грамматика"], ["sentence", "Предложения"]], trainSel.scope, "s") +
+      levelTabs() +
       subtabs([["all", "все режимы"], ["drill", "тренировка"], ["test", "тесты"]], trainSel.kind, "k") +
       (trainSel.keys ? "<div class='notice'>Тренировка из выбранного вами набора (" + trainSel.keys.length + "). <a href='#/train'>сбросить</a></div>" : "") +
       "<div class='train-hub' id='modes'></div>" +
       filterPanel("Настройка тренировки",
-        labelOf(LEVELS, trainSel.level, "N5 + N4") + " · " +
+        "уровень " + lv + " · " +
         labelOf(FOCUSES, trainSel.focus, "смешанные") + " · " +
         labelOf(COUNTS, trainSel.count, "20"),
-        group("уровень", chips("l", LEVELS, trainSel.level)) +
         group("какие карточки", chips("f", FOCUSES, trainSel.focus)) +
         group("вопросов за заход", chips("c", COUNTS, trainSel.count)) +
         (trainSel.scope === "kanji"
@@ -994,13 +1046,7 @@
         pageTrain({ scope: trainSel.scope });
       };
     });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) {
-      b.onclick = function () {
-        trainSel.level = b.getAttribute("data-l");
-        Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (x) { x.classList.toggle("active", x === b); });
-        trainHint();
-      };
-    });
+    wireLevels();
     Array.prototype.forEach.call(document.querySelectorAll("[data-k]"), function (b) {
       b.onclick = function () {
         trainSel.kind = b.getAttribute("data-k");
@@ -1058,12 +1104,12 @@
         (meta.emoji ? meta.emoji + " " : "") + (meta.title || modeId));
       var extra = document.getElementById("play-extra");
       if (extra) {
-        extra.textContent = scopeLabel + " · " + (trainSel.level || "N5 + N4") + " · " + trainSel.count +
+        extra.textContent = scopeLabel + " · " + trainSel.count +
           " вопросов" + (meta.test ? " · тест на точность" : "");
       }
       mount.innerHTML = "<div class='empty'>Подбираю карточки…</div>";
       JLPT.hints().then(function () {
-      JLPT.pool(trainSel.scope, trainSel.level).then(function (pool) {
+      JLPT.pool(trainSel.scope, lv).then(function (pool) {
         if (trainSel.scope === "vocab" && modeId === "reading") {
           pool = pool.filter(function (e) { return !e.data.kanaOnly; });
         }
@@ -1076,7 +1122,7 @@
         if (!pool.length) { mount.innerHTML = "<div class='empty'>В этом наборе нет материала.</div>"; return; }
         var queue = JLPT.buildQueue(pool, trainSel.count, meta.test ? "mix" : trainSel.focus);
         var cfg = {
-          scope: trainSel.scope, mode: modeId, level: trainSel.level,
+          scope: trainSel.scope, mode: modeId, level: lv,
           scopeLabel: scopeLabel + (keys && keys.length ? " (выбранный набор)" : ""),
           test: !!meta.test,
           pool: pool, queue: queue,
@@ -1088,40 +1134,217 @@
     }
   }
 
-  /* ------------------------------------------------- progress page ------ */
-  function pageProgress() {
+  /* ------------------------------------------------- profile page ------- */
+  /* Профиль: на одном экране видно, сколько пройдено по каждому уровню, как
+     обстоят дела с памятью, какие настройки включены и куда вы дошли на карте
+     пути того уровня, который открыт сейчас. */
+  function pageProfile() {
+    var lv = JLPT.level();
     var st = JLPT.stats();
-    var max = Math.max.apply(null, st.boxes) || 1;
-    var bars = st.boxes.map(function (n, i) {
-      var label = ["совсем новое", "почти забыто", "нормально", "хорошо помню", "знаю", "отлично"][i] || ("уровень " + i);
-      return "<div class='bar'><span>" + label + "</span><span class='track'><i style='width:" +
-        Math.round((n / max) * 100) + "%'></i></span><span>" + n + "</span></div>";
-    }).join("");
-    var sessions = (JLPT.store.state.sessions || []).slice(-12).reverse().map(function (s) {
-      return "<div class='pill'>" + new Date(s.at).toLocaleString("ru-RU") + " · " + esc(SCOPE_LABEL[s.scope] || s.scope) +
-        " · " + s.right + "/" + s.asked + " (" + s.accuracy + "%)</div>";
-    }).join(" ");
+    var settings = JLPT.store.state.settings;
+    setHTML(appEl, "<div class='empty'>Считаю ваш прогресс…</div>");
+    Promise.all([JLPT.vocab(), JLPT.kanji(), JLPT.grammar(), JLPT.journeyData()]).then(function (res) {
+      var vocab = res[0] || [], kanjiAll = res[1] || [], gramAll = res[2] || [], journey = res[3];
+      var jstore = JLPT.journeyStore ? JLPT.journeyStore() : null;
+      var jstops = jstore ? (jstore.stops || {}) : {};
 
-    setHTML(appEl,
-      "<section class='section'><h2>Прогресс</h2>" +
-      "<p class='sub'>Данные хранятся в этом браузере (localStorage), ничего не отправляется на сервер.</p>" +
-      "<div class='hero-stats' style='margin-bottom:18px'>" +
-        "<div class='stat'><b>" + st.items + "</b><span>изучаемых элементов</span></div>" +
-        "<div class='stat'><b>" + st.accuracy + "%</b><span>верных ответов</span></div>" +
-        "<div class='stat'><b>" + st.due + "</b><span>к повторению сейчас</span></div>" +
-        "<div class='stat'><b>" + st.weak + "</b><span>слабых мест</span></div>" +
-        "<div class='stat'><b>" + (st.byKind.w || 0) + " / " + (st.byKind.k || 0) + " / " + (st.byKind.g || 0) + "</b><span>слова / кандзи / грамматика</span></div>" +
-      "</div>" +
-      "<div class='card'><h3>Уровни памяти</h3><div style='margin-top:12px;display:grid;gap:8px'>" + bars + "</div></div>" +
-      "<div class='card' style='margin-top:14px'><h3>Последние тренировки</h3><div class='row' style='margin-top:10px'>" +
-        (sessions || "<span class='count'>пока нет тренировок</span>") + "</div></div>" +
-      "<div class='row' style='margin-top:16px'>" +
-        "<a class='btn pink' href='#/train'>Продолжить тренировку</a>" +
-        "<button class='btn ghost' id='reset'>Сбросить прогресс</button>" +
-      "</div></section>");
-    document.getElementById("reset").onclick = function () {
-      if (window.confirm("Удалить весь прогресс тренировок?")) { JLPT.store.reset(); pageProgress(); }
-    };
+      function countLevel(list, kind, keyOf, level) {
+        var t = { total: 0, known: 0, due: 0, weak: 0 };
+        list.forEach(function (x) {
+          if (x.level !== level) return;
+          t.total++;
+          var key = kind + ":" + keyOf(x);
+          var it = JLPT.store.state.items[key];
+          if (!it || !it.seen) return;
+          t.known++;
+          if (JLPT.isDue(key)) t.due++;
+          if (JLPT.isWeak(key)) t.weak++;
+        });
+        return t;
+      }
+      function pct(a, b) { return b ? Math.round((a / b) * 100) : 0; }
+      function stopsOf(level) {
+        var map = ((journey && journey.maps) || []).filter(function (m) { return m.level === level; })[0];
+        var list = map && map.stops ? map.stops : [];
+        var done = list.filter(function (s) {
+          return JLPT.journeyMath && JLPT.journeyMath.progressOf(s, jstops[s.id]) >= 100;
+        }).length;
+        var open = 0;
+        list.forEach(function (s, i) { if (jstore && s.id === jstore.stop) open = i; });
+        return { total: list.length, done: done, open: open, name: list[open] ? list[open].kanji + " " + list[open].ru : "" };
+      }
+
+      var curW = countLevel(vocab, "w", function (v) { return v.id; }, lv);
+      var curK = countLevel(kanjiAll, "k", function (x) { return x.char; }, lv);
+      var curG = countLevel(gramAll, "g", function (x) { return x.id; }, lv);
+      var curMap = stopsOf(lv);
+
+      function levelCard(level) {
+        var w = countLevel(vocab, "w", function (v) { return v.id; }, level);
+        var k = countLevel(kanjiAll, "k", function (x) { return x.char; }, level);
+        var g = countLevel(gramAll, "g", function (x) { return x.id; }, level);
+        var m = stopsOf(level);
+        function line(label, c) {
+          return "<div class='bar'><span>" + label + "</span><span class='track'><i style='width:" +
+            pct(c.known, c.total) + "%'></i></span><span>" + c.known + "/" + c.total + "</span></div>" +
+            (c.known ? "<p class='hint'>к повтору сейчас " + c.due + " · слабых мест " + c.weak + "</p>" : "");
+        }
+        return "<div class='card'>" +
+          "<div class='row' style='justify-content:space-between;align-items:center'>" +
+            "<h3>Уровень " + level + "</h3>" +
+            (level === lv ? "<span class='pill'>открыт сейчас</span>"
+                          : "<button class='btn ghost mini' data-open-level='" + level + "'>открыть уровень " + level + "</button>") +
+          "</div>" +
+          "<div style='margin-top:12px;display:grid;gap:8px'>" +
+            line("слова", w) + line("кандзи", k) + line("грамматика", g) +
+            "<div class='bar'><span>остановки пути</span><span class='track'><i style='width:" +
+              pct(m.done, m.total) + "%'></i></span><span>" + m.done + "/" + m.total + "</span></div>" +
+            (m.name ? "<p class='hint'>сейчас на остановке " + (m.open + 1) + ": " + esc(m.name) + "</p>" : "") +
+          "</div></div>";
+      }
+
+      var max = Math.max.apply(null, st.boxes) || 1;
+      var bars = st.boxes.map(function (n, i) {
+        var label = ["совсем новое", "почти забыто", "нормально", "хорошо помню", "знаю", "отлично"][i] || ("уровень " + i);
+        return "<div class='bar'><span>" + label + "</span><span class='track'><i style='width:" +
+          Math.round((n / max) * 100) + "%'></i></span><span>" + n + "</span></div>";
+      }).join("");
+      var sessions = (JLPT.store.state.sessions || []).slice(-12).reverse().map(function (s) {
+        return "<div class='pill'>" + new Date(s.at).toLocaleString("ru-RU") + " · " + esc(SCOPE_LABEL[s.scope] || s.scope) +
+          " · " + s.right + "/" + s.asked + " (" + s.accuracy + "%)</div>";
+      }).join(" ");
+
+      var voices = JLPT.jaVoices();
+      var voiceBox = voices.length
+        ? "<div class='opt-row'><label for='p-voice-name'>Голос озвучки:</label> <select id='p-voice-name'>" +
+          ["<option value=''>автоматически (" + voices[0].name + ")</option>"]
+            .concat(voices.map(function (v) {
+              return "<option value=\"" + esc(v.name) + "\"" + (v.name === (settings.voiceName || "") ? " selected" : "") + ">" +
+                     esc(v.name) + " (" + esc(v.lang) + ")</option>";
+            })).join("") + "</select></div>"
+        : "<div class='opt-row'><span>Голос озвучки:</span> японский голос в браузере не найден</div>";
+
+      setHTML(appEl,
+        "<section class='section'><h2>Профиль · уровень " + lv + "</h2>" +
+        "<p class='sub'>Прогресс и настройки хранятся в этом браузере (localStorage), ничего не отправляется на сервер. " +
+        "Переключатель уровня действует на весь сайт: слова, кандзи, грамматику, тренажёр и карту пути.</p>" +
+        levelTabs() +
+        "<div class='hero-stats' style='margin-bottom:18px'>" +
+          "<div class='stat'><b>" + curW.known + "/" + curW.total + "</b><span>слов " + lv + " изучено</span></div>" +
+          "<div class='stat'><b>" + curK.known + "/" + curK.total + "</b><span>кандзи " + lv + "</span></div>" +
+          "<div class='stat'><b>" + curG.known + "/" + curG.total + "</b><span>грамматика " + lv + "</span></div>" +
+          "<div class='stat'><b>" + st.accuracy + "%</b><span>верных ответов</span></div>" +
+          "<div class='stat'><b>" + curMap.done + "/" + curMap.total + "</b><span>остановок пути " + lv + "</span></div>" +
+        "</div>" +
+        "<div class='grid cols-2'>" + JLPT.LEVELS.map(levelCard).join("") + "</div>" +
+
+        "<div class='card' style='margin-top:14px'><h3>Как запомнили: уровни памяти</h3>" +
+        "<p class='hint'>Считаются все карточки, которые вы хоть раз тренировали — и на N5, и на N4. Всего элементов: " +
+        st.items + ", тренировок: " + st.sessions + ", к повторению сейчас: " + st.due + ", слабых мест: " + st.weak + ".</p>" +
+        "<div style='margin-top:12px;display:grid;gap:8px'>" + bars + "</div></div>" +
+
+        "<div class='card' style='margin-top:14px'><h3>Настройки</h3>" +
+        "<div class='filters' style='margin-top:12px'>" +
+          "<label class='opt-row'><input type='checkbox' id='p-sound'" + (JLPT.soundOn() ? " checked" : "") + "><span>Звуки тренажёра (правильно и неправильно)</span></label>" +
+          "<label class='opt-row'><input type='checkbox' id='p-voice'" + (JLPT.voiceOn() ? " checked" : "") + "><span>Озвучка по-японски (кнопки 🔊 на карточках)</span></label>" +
+          "<label class='opt-row'><input type='checkbox' id='p-auto'" + (JLPT.autoSayOn() ? " checked" : "") + "><span>Озвучивать ответ в тренажёре</span></label>" +
+          (JLPT.clipsBuilt()
+            ? "<label class='opt-row'><input type='checkbox' id='p-speech'" + (JLPT.browserVoiceOn() ? " checked" : "") + "><span>Если записи нет — говорить голосом браузера</span></label>"
+            : "") +
+          voiceBox +
+          "<div class='opt-row'><span>Скорость речи:</span> " + [0.6, 0.8, 1].map(function (r) {
+            return "<button class='chip" + (settings.rate === r ? " active" : "") + "' data-prate='" + r + "'>" +
+              String(r).replace(".", ",") + "×</button>";
+          }).join(" ") + "</div>" +
+          "<div class='opt-row'><span>Подсказки в прописи иероглифов:</span> " + TRACE_GUIDES.map(function (it) {
+            return "<button class='chip" + (traceGuide === it[0] ? " active" : "") + "' data-pguide='" + it[0] + "'>" + esc(it[1]) + "</button>";
+          }).join(" ") + "</div>" +
+          "<div class='opt-row'><span>Строгость прописи:</span> " + TRACE_STRICT.map(function (it) {
+            return "<button class='chip" + (traceStrict === it[0] ? " active" : "") + "' data-pstrict='" + it[0] + "'>" + esc(it[1]) + "</button>";
+          }).join(" ") + "</div>" +
+        "</div>" +
+        "<div class='row' style='margin-top:14px'>" +
+          "<a class='btn violet mini' href='#/train'>Настройки тренировки</a>" +
+          "<button class='btn ghost mini' id='p-voice-test'>Прослушать 食べられる</button>" +
+          "<span class='count' id='p-voice-status'>…</span>" +
+        "</div></div>" +
+
+        "<div class='card' style='margin-top:14px'><h3>Последние тренировки</h3><div class='row' style='margin-top:10px'>" +
+          (sessions || "<span class='count'>пока нет тренировок</span>") + "</div></div>" +
+
+        "<div class='row' style='margin-top:16px'>" +
+          "<a class='btn pink' href='#/train'>Продолжить тренировку · " + lv + "</a>" +
+          "<a class='btn ghost' href='#/journey'>Карта пути " + lv + "</a>" +
+          "<button class='btn ghost' id='reset'>Сбросить прогресс</button>" +
+        "</div></section>");
+
+      Array.prototype.forEach.call(document.querySelectorAll("[data-open-level]"), function (b) {
+        b.onclick = function () { JLPT.setLevel(b.getAttribute("data-open-level")); };
+      });
+      wireLevels();
+
+      var soundEl = document.getElementById("p-sound");
+      soundEl.onchange = function () {
+        settings.sound = soundEl.checked; JLPT.store.save(); paintSound();
+      };
+      var voiceEl = document.getElementById("p-voice");
+      voiceEl.onchange = function () {
+        settings.voice = voiceEl.checked; JLPT.store.save(); paintVoiceBtn();
+        if (!voiceEl.checked) JLPT.stopSay();
+        if (voicePanel && !voicePanel.hidden) paintVoicePanel();
+      };
+      var autoEl = document.getElementById("p-auto");
+      autoEl.onchange = function () { settings.autosay = autoEl.checked; JLPT.store.save(); };
+      var speechEl = document.getElementById("p-speech");
+      if (speechEl) speechEl.onchange = function () { settings.speech = speechEl.checked; JLPT.store.save(); };
+      var voiceNameEl = document.getElementById("p-voice-name");
+      if (voiceNameEl) voiceNameEl.onchange = function () {
+        settings.voiceName = voiceNameEl.value || ""; JLPT.store.save();
+        if (voicePanel && !voicePanel.hidden) paintVoicePanel();
+      };
+      Array.prototype.forEach.call(document.querySelectorAll("[data-prate]"), function (b) {
+        b.onclick = function () {
+          settings.rate = parseFloat(b.getAttribute("data-prate"));
+          JLPT.store.save();
+          Array.prototype.forEach.call(document.querySelectorAll("[data-prate]"), function (x) {
+            x.classList.toggle("active", x === b);
+          });
+        };
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-pguide]"), function (b) {
+        b.onclick = function () {
+          traceGuide = b.getAttribute("data-pguide");
+          if (JLPT.setTraceGuide) JLPT.setTraceGuide(traceGuide);
+          rememberTrace();
+          Array.prototype.forEach.call(document.querySelectorAll("[data-pguide]"), function (x) {
+            x.classList.toggle("active", x === b);
+          });
+        };
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-pstrict]"), function (b) {
+        b.onclick = function () {
+          traceStrict = b.getAttribute("data-pstrict");
+          if (JLPT.setTraceStrictness) traceStrict = JLPT.setTraceStrictness(traceStrict);
+          rememberTrace();
+          Array.prototype.forEach.call(document.querySelectorAll("[data-pstrict]"), function (x) {
+            x.classList.toggle("active", x === b);
+          });
+        };
+      });
+      var testEl = document.getElementById("p-voice-test");
+      if (testEl) testEl.onclick = function () {
+        var out = document.getElementById("p-voice-status");
+        if (out) out.textContent = "проверяю…";
+        JLPT.say("食べられる").then(function (ok) {
+          var now = document.getElementById("p-voice-status");
+          if (now) now.textContent = ok ? "озвучка работает" : "не озвучено: в браузере нет японского голоса";
+          if (!ok) sayHint();
+        });
+      };
+      document.getElementById("reset").onclick = function () {
+        if (window.confirm("Удалить весь прогресс тренировок?")) { JLPT.store.reset(); pageProfile(); }
+      };
+    });
   }
 
   /* ------------------------------------------------- router ------------- */
@@ -1175,6 +1398,7 @@
   function route() {
     var r = parseHash();
     var top = r.path[0] || "home";
+    currentTop = top;
     var href = "#/" + (top === "home" ? "" : top);
     Array.prototype.forEach.call(document.querySelectorAll("#nav a, #menu-panel a"), function (a) {
       a.classList.toggle("active", a.getAttribute("href") === href);
@@ -1187,10 +1411,18 @@
     if (top === "grammar") return pageGrammar(r.query);
     if (top === "train") return pageTrain(r.query);
     if (top === "journey") return window.JLPT.journeyPage ? window.JLPT.journeyPage(appEl, r.query) : pageHome();
-    if (top === "progress") return pageProgress();
+    if (top === "profile" || top === "progress") return pageProfile();
     return pageHome();
   }
   window.addEventListener("hashchange", route);
+
+  /* Смена уровня: перекрашиваем шапку и заново рисуем раздел. Карту пути
+     перерисовывает сам раздел «Путешествие» (он подписан на смену уровня). */
+  JLPT.onLevel(function () {
+    paintLevel();
+    if (currentTop !== "journey") route();
+  });
+  paintLevel();
 
   var soundBtn = document.getElementById("sound-btn");
   function paintSound() { soundBtn.setAttribute("aria-pressed", JLPT.soundOn() ? "true" : "false"); }
@@ -1331,6 +1563,11 @@
       voiceBtn.setAttribute("aria-expanded", "false");
     });
   }
+
+  /* Для автотестов: маршрутизатор и перекраска уровня наружу (в браузере ими
+     управляет hashchange). */
+  JLPT.appRoute = route;
+  JLPT.appPaintLevel = paintLevel;
 
   route();
 })();

@@ -49,6 +49,9 @@
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* переполнение */ }
   }
+  /* Последний нарисованный экран пути: нужен, чтобы перерисовать карту, когда
+     уровень меняют не здесь (переключателем в шапке или в Профиле). */
+  var lastView = null;
   function stopState(id) {
     return store.stops[id] || (store.stops[id] = { items: {}, tasks: {}, tries: 0, right: 0 });
   }
@@ -155,6 +158,16 @@
   /* Прогресс пути наружу: им пользуются автотесты (проверить, что остановка открывается
      после 85% во всех мини-играх) и экран «Прогресс». */
   JLPT.journeyStore = function () { return store; };
+
+  // если уровень поменяли в другом месте (шапка, Профиль), карта пути перерисовывается
+  if (JLPT.onLevel) {
+    JLPT.onLevel(function () {
+      store.map = JLPT.mapId();
+      store.stop = null;
+      save();
+      if (lastView) render(lastView.el, lastView.journey);
+    });
+  }
 
   var boxOf = function (key) {
     var item = JLPT.store.state.items[key];
@@ -298,12 +311,16 @@
 
   /* ------------------------------------------------ rendering ------------ */
   function render(appEl, journey) {
-    var map = findMap(journey, store.map);
+    // уровень выбран один на весь сайт, поэтому карта пути берётся от него:
+    // N5 — карта N5, N4 — карта N4 (перейти на другую карту можно вкладками внизу)
+    var map = findMap(journey, JLPT.mapId ? JLPT.mapId() : store.map);
     if (!map) {
       appEl.innerHTML = "<section class='section'><h2>Путешествие</h2>" +
         "<div class='empty'>Не удалось загрузить карты пути (data/journeymaps.js).</div></section>";
       return;
     }
+    if (store.map !== map.id) { store.map = map.id; store.stop = null; }
+    lastView = { el: appEl, journey: journey };
     store.map = map.id;
 
     var index = 0;
@@ -707,9 +724,12 @@
   function wire(appEl, journey, map, currentIndex) {
     Array.prototype.forEach.call(appEl.querySelectorAll("[data-map]"), function (b) {
       b.onclick = function () {
-        store.map = b.getAttribute("data-map");
-        var nextMap = findMap(journey, store.map);
-        store.stop = nextMap && nextMap.stops[0] ? nextMap.stops[0].id : null;
+        var target = findMap(journey, b.getAttribute("data-map"));
+        if (!target) return;
+        // вкладка карты меняет уровень всего сайта, а не только этой страницы
+        if (JLPT.setLevel && JLPT.level && JLPT.level() !== target.level) JLPT.setLevel(target.level);
+        store.map = target.id;
+        store.stop = target.stops && target.stops[0] ? target.stops[0].id : null;
         save();
         render(appEl, journey);
       };
