@@ -7,6 +7,20 @@
   /* kind: "drill" — интервальная тренировка (ответы идут в память),
      "test" + test:true — тест на точность, карточки памяти не меняются. */
   var MODES = [
+    { scope: "kana", id: "flash", title: "Карточки азбук", emoji: "🅰️", kind: "drill", desc: "Знак хираганы или катаканы → ромадзи и слово, где он встречается. С этого начинают N5." },
+    { scope: "kana", id: "kana-romaji", title: "Кана → ромадзи", emoji: "🔤", kind: "drill", desc: "Выберите, как читается показанный знак." },
+    { scope: "kana", id: "kana-find", title: "Ромадзи → кана", emoji: "🔎", kind: "drill", desc: "Показано чтение латиницей — найдите сам знак." },
+    { scope: "kana", id: "kana-write", title: "Напишите кану", emoji: "⌨️", kind: "drill", desc: "По ромадзи наберите знак. Если японской клавиатуры нет, под полем ввода плитки с знаками этого же ряда." },
+    { scope: "kana", id: "kana-alphabet", title: "Хирагана ↔ катакана", emoji: "🔄", kind: "drill", desc: "Показан знак одной азбуки — выберите такой же звук в другой азбуке." },
+    { scope: "kana", id: "kana-trace", title: "Пропись каны", emoji: "✍️", kind: "drill", desc: "Ведите черточки знака пальцем или мышью по порядку (Geometry из KanjiVG): хирагана и катакана прописываются так же, как иероглифы. Ёгон вроде きゃ собран из двух знаков, поэтому прописывается по составным частям." },
+    { scope: "kana", id: "kana-listen", title: "Знак на слух", emoji: "🎧", kind: "test", test: true, desc: "Тест: знак произносится вслух — выберите, какой именно." },
+    { scope: "kana", id: "kana-row", title: "Пропуск в ряду", emoji: "🧮", kind: "test", test: true, desc: "Тест: ряд азбуки с пропуском — восстановите недостающий знак. Тренирует порядок азбуки, а не только отдельные буквы." },
+    { scope: "kana", id: "mixed-test", title: "Смешанный тест азбук", emoji: "📝", kind: "test", test: true, mixed: true, desc: "Тест вперемешку: чтение знака, знак по ромадзи, знак в другой азбуке, знак на слух и пропуск в ряду." },
+    { scope: "kana", id: "kw-flash", title: "Карточки слов каной", emoji: "🗂️", kind: "drill", desc: "Слова N5, которые пишутся только каной (かばん, テレビ, おいしい…): карточка → перевод." },
+    { scope: "kana", id: "kw-ru", title: "Слово каной → перевод", emoji: "💬", kind: "drill", desc: "Выберите значение слова, записанного хираганой или катаканой." },
+    { scope: "kana", id: "kw-jp", title: "Перевод → слово каной", emoji: "🈁", kind: "drill", desc: "По русскому значению найдите слово, записанное каной." },
+    { scope: "kana", id: "kw-type", title: "Напишите слово каной", emoji: "✏️", kind: "drill", desc: "Русское значение и чтение — наберите слово хираганой или катаканой." },
+    { scope: "kana", id: "kw-listen", title: "Слово каной на слух", emoji: "👂", kind: "test", test: true, desc: "Тест: слово из азбучного списка звучит — выберите его." },
     { scope: "vocab", id: "flash", title: "Карточки слов", emoji: "🌸", kind: "drill", desc: "Японская карточка → перевод. Отмечайте, помните вы слово или нет: сложное возвращается чаще." },
     { scope: "vocab", id: "choice-ru", title: "Слово → перевод", emoji: "🎴", kind: "drill", desc: "Показано японское слово, нужно выбрать русское значение." },
     { scope: "vocab", id: "choice-jp", title: "Перевод → слово", emoji: "🔎", kind: "drill", desc: "Показано значение, нужно найти японское слово." },
@@ -143,7 +157,49 @@
       return o;
     });
   }
-  JLPT.pool = function (scope, level) {
+  /* Азбуки N5. Знаки получают ключ "n:знак" — своя очередь памяти для хираганы и
+     катаканы; слова, записанные только каной, сохраняют ключ "w:id", чтобы их прогресс
+     совпадал с прогрессом раздела «Слова». */
+  var KANA_WORD_SUBS = {
+    "kw-flash": "flash", "kw-ru": "choice-ru", "kw-jp": "choice-jp",
+    "kw-type": "typing", "kw-listen": "listening"
+  };
+
+  function kanaSignPool(data, alphabet) {
+    var out = [];
+    var sets = (data && data.alphabets) || [];
+    sets.forEach(function (set) {
+      if (alphabet && alphabet !== "all" && set.id !== alphabet) return;
+      (set.entries || []).forEach(function (e) {
+        out.push({
+          kind: "n", key: "n:" + e.char,
+          data: {
+            char: e.char, romaji: e.romaji, group: e.group, row: e.row,
+            note: e.note || "", ex: e.ex || [],
+            alphabet: set.id, alphabetName: set.name, kanaName: set.kana
+          }
+        });
+      });
+    });
+    return out;
+  }
+
+  JLPT.kanaSigns = function (alphabet) {
+    return JLPT.kana().then(function (data) { return kanaSignPool(data, alphabet); });
+  };
+  JLPT.kanaWordPool = function () {
+    return JLPT.vocabByLevel("N5").then(function (list) {
+      return poolFrom(list.filter(function (v) { return v.kanaOnly; }), "w");
+    });
+  };
+
+  JLPT.pool = function (scope, level, opts) {
+    if (scope === "kana") {
+      var o = opts || {};
+      // режимы про слова работают со словами, режимы про знаки — со знаками
+      if (KANA_WORD_SUBS[o.mode]) return JLPT.kanaWordPool();
+      return JLPT.kanaSigns(o.alphabet || "all");
+    }
     if (scope === "vocab") return JLPT.vocab(level).then(poolFromFactory("w"));
     if (scope === "kanji") {
       return JLPT.kanji().then(function (list) {
@@ -831,6 +887,220 @@
   function isKanji(ch) { return (/[㐀-䶿一-鿿豈-﫿]/.test(String(ch))); }
   function stripFurigana(text) {
     return String(text || "").replace(/\{([^|{}]*)\|([^{}]*)\}/g, function (_, a, b) { return a || b; });
+  }
+
+  /* -------------------------------------------------- азбуки N5 --------- */
+  var GROUP_LABEL = {
+    basic: "основные ряды", dakuten: "濁点 — звонкие (が・ざ・だ・ば)",
+    handakuten: "半濁点 — ぱ行", youon: "拗音 — со слитными きゃ…", extra: "служебный знак"
+  };
+  function kanaLabel(k) { return k.char + " [" + k.romaji + "] — " + k.alphabetName; }
+  function kanaExamples(k) {
+    return (k.ex || []).map(function (e) { return e.w + " [" + e.romaji + "] — " + e.ru; }).join(" · ");
+  }
+  /* っ удваивает согласную следующего слога, ー тянет предыдущую гласную: сами по себе
+     они не звучат как слог. В карточках и в прописи они есть, в вопросах на чтение и на
+     слух их нет — иначе тест предлагал бы то, что нельзя произнести. */
+  function kanaSyllable(entry) { return !!entry && entry.kind === "n" && entry.data.group !== "extra"; }
+  function kanaCharLabel(e) { return e.data.char; }
+  function kanaRomajiLabel(e) { return e.data.romaji; }
+  function kanaSignOptions(correct, entry, pool, labeler, candidates) {
+    var near = (candidates || []).filter(function (e) { return e !== entry && labeler(e); });
+    return pickOptions(correct, near.length >= 3 ? near : pool, entry, labeler, 4);
+  }
+  function kanaSameRow(list, entry) {
+    return list.filter(function (e) {
+      return e.kind === "n" && e.data.alphabet === entry.data.alphabet && e.data.row === entry.data.row;
+    });
+  }
+  /* じ и ぢ, づ и ず читаются одинаково: вопрос «напишите знак по ромадзи» или
+     «какой знак читается так» с таким знаком внутри одной азбуки имел бы два верных
+     ответа, поэтому эти пары из текстовых режимов убираются. */
+  function kanaAmbiguous(pool, entry) {
+    for (var i = 0; i < pool.length; i++) {
+      var e = pool[i];
+      if (e !== entry && e.kind === "n" && e.data.alphabet === entry.data.alphabet &&
+          e.data.romaji === entry.data.romaji) return true;
+    }
+    return false;
+  }
+  // Тот же звук в другой азбуке: у хираганы и катаканы одни и те же слоги, только разные коды.
+  function kanaMirrorEntry(pool, entry) {
+    var toKatakana = entry.data.alphabet !== "kata";
+    var want = "", ch = entry.data.char;
+    for (var i = 0; i < ch.length; i++) {
+      var c = ch.charCodeAt(i);
+      if (toKatakana && c >= 0x3041 && c <= 0x309F) want += String.fromCharCode(c + 0x60);
+      else if (!toKatakana && c >= 0x30A1 && c <= 0x30FF) want += String.fromCharCode(c - 0x60);
+      else if (c === 0x30FC) want += "ー";
+      else { want = ""; break; }
+    }
+    var other = toKatakana ? "kata" : "hira", bySound = null;
+    for (var j = 0; j < pool.length; j++) {
+      var e = pool[j];
+      if (e.kind !== "n" || e.data.alphabet !== other) continue;
+      if (want && e.data.char === want) return e;
+      if (!bySound && e.data.romaji === entry.data.romaji) bySound = e;
+    }
+    return bySound;
+  }
+  // Ряды годзюона этой азбуки: {か: [か,き,く,け,ко], …} — нужны для теста на пропуск.
+  function kanaRowMap(pool, alphabet) {
+    var map = {};
+    pool.forEach(function (e) {
+      if (e.kind !== "n" || e.data.alphabet !== alphabet || e.data.group !== "basic") return;
+      (map[e.data.row] = map[e.data.row] || []).push(e);
+    });
+    return map;
+  }
+
+  function kanaQuestion(mode, entry, pool) {
+    // Слова, записанные только каной, строят те же вопросы, что и раздел «Слова».
+    if (KANA_WORD_SUBS[mode]) {
+      if (entry.kind !== "w") return null;
+      return vocabQuestion(KANA_WORD_SUBS[mode], entry, pool);
+    }
+    if (entry.kind !== "n") return null;
+    var k = entry.data;
+    var examples = kanaExamples(k);
+    var group = GROUP_LABEL[k.group] || k.group;
+    var big = "<div class='big kana-sign'>" + esc(k.char) + "</div>";
+    var meta = "<div class='kanji-meta'><span>" + esc(k.alphabetName) + "</span><span>" + esc(group) + "</span></div>";
+    var kanaOpts = function (opts) {
+      return opts.map(function (o) {
+        return { text: o.text, correct: o.correct, html: "<span class='kana-opt'>" + esc(o.text) + "</span>" };
+      });
+    };
+
+    if (mode === "flash") {
+      return {
+        type: "flash", key: entry.key,
+        front: big + meta,
+        back: "<div class='answer-field'>" + esc(k.romaji) + "</div>" +
+              (examples ? "<div class='kanji-meta'><span>" + esc(examples) + "</span></div>" : "") +
+              (k.note ? "<div class='kanji-meta'><span>" + esc(k.note) + "</span></div>" : ""),
+        explain: kanaLabel(k) + (examples ? " · " + examples : ""),
+        say: k.char
+      };
+    }
+    if (mode === "kana-romaji") {
+      // Здесь ответ — чтение знака, поэтому пара じ/ぢ не мешает: верный ответ один.
+      if (!kanaSyllable(entry)) return null;
+      return {
+        type: "choice", key: entry.key,
+        prompt: big + meta,
+        question: "Как читается этот знак?",
+        options: kanaSignOptions(k.romaji, entry, pool, kanaRomajiLabel, kanaSameRow(pool, entry)),
+        explain: kanaLabel(k) + (examples ? " · " + examples : ""),
+        say: k.char
+      };
+    }
+    if (mode === "kana-find") {
+      if (!kanaSyllable(entry) || kanaAmbiguous(pool, entry)) return null;
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big kana-romaji'>" + esc(k.romaji) + "</div>" + meta,
+        question: "Какой знак " + k.alphabetName.toLowerCase() + " читается вот так?",
+        options: kanaOpts(kanaSignOptions(k.char, entry, pool, kanaCharLabel, kanaSameRow(pool, entry))),
+        explain: kanaLabel(k) + (examples ? " · " + examples : ""),
+        say: k.char
+      };
+    }
+    if (mode === "kana-write") {
+      if (!kanaSyllable(entry) || kanaAmbiguous(pool, entry)) return null;
+      var target = k.char;
+      return {
+        type: "type", key: entry.key,
+        prompt: "<div class='answer-field kana-romaji'>" + esc(k.romaji) + "</div>" + meta +
+                (k.note ? "<div class='kanji-meta'><span>" + esc(k.note) + "</span></div>" : ""),
+        question: "Напишите этот знак " + k.alphabetName.toLowerCase() + ": " + k.romaji,
+        // плитки знаков того же ряда: можно набрать и без японской клавиатуры
+        pad: kanaSameRow(pool, entry).map(function (e) { return e.data.char; }),
+        expected: "<ruby>" + esc(target) + "</ruby> [" + esc(k.romaji) + "]",
+        check: function (value) {
+          var v = String(value || "").trim();
+          if (!v) return false;
+          if (JLPT.normKana) v = JLPT.normKana(v);
+          return v === (JLPT.normKana ? JLPT.normKana(target) : target);
+        },
+        explain: kanaLabel(k) + (examples ? " · " + examples : ""),
+        say: k.char
+      };
+    }
+    if (mode === "kana-alphabet") {
+      if (!kanaSyllable(entry) || kanaAmbiguous(pool, entry)) return null;
+      var mirror = kanaMirrorEntry(pool, entry);
+      if (!mirror) return null;
+      var other = kanaSameRow(pool, mirror);
+      return {
+        type: "choice", key: entry.key,
+        prompt: big + meta,
+        question: "Как этот же звук записывается " +
+                  (k.alphabet === "hira" ? "катаканой" : "хираганой") + "?",
+        options: kanaOpts(kanaSignOptions(mirror.data.char, mirror, pool, kanaCharLabel, other)),
+        explain: k.char + " ↔ " + mirror.data.char + " [" + k.romaji + "] · " +
+                 (examples ? examples + " · " : "") + "катакана пишет иностранные слова и имена",
+        say: k.char
+      };
+    }
+    if (mode === "kana-listen") {
+      // на слух づ и зv неразличимы: такой знак в тесте звучания не участвует
+      if (!kanaSyllable(entry) || kanaAmbiguous(pool, entry)) return null;
+      var signs = pool.filter(kanaSyllable);
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big' style='font-size:26px'>🎧 послушайте и выберите знак</div>",
+        question: "Какой знак " + k.alphabetName.toLowerCase() + " прозвучал?",
+        options: kanaOpts(kanaSignOptions(k.char, entry, signs, kanaCharLabel, kanaSameRow(signs, entry))),
+        explain: kanaLabel(k) + (examples ? " · " + examples : ""),
+        ask: k.char, askAuto: true, say: k.char
+      };
+    }
+    if (mode === "kana-row") {
+      if (k.group !== "basic") return null;
+      var map = kanaRowMap(pool, k.alphabet);
+      var row = map[k.row] || [];
+      var col = row.indexOf(entry);
+      if (row.length < 5 || col < 0) return null;
+      var decoys = [];
+      Object.keys(map).forEach(function (label) {
+        if (label === k.row) return;
+        var list = map[label];
+        if (list.length > col && list[col].data.char !== k.char) decoys.push(list[col].data.char);
+      });
+      if (decoys.length < 3) return null;
+      var opts = [{ text: k.char, correct: true }].concat(
+        JLPT.shuffle(decoys).slice(0, 3).map(function (t) { return { text: t, correct: false }; }));
+      var shown = row.map(function (e) {
+        return e === entry ? "<span class='kana-gap'>＿</span>" : esc(e.data.char);
+      }).join("・");
+      return {
+        type: "choice", key: entry.key,
+        prompt: "<div class='big kana-row'>" + shown + "</div>",
+        question: "Ряд " + k.row + "（" + k.alphabetName.toLowerCase() + "）: какой знак пропущен?",
+        options: kanaOpts(opts),
+        explain: "В ряду " + row.map(function (e) { return e.data.char; }).join("・") +
+                 " знак " + kanaLabel(k) + (examples ? " · " + examples : ""),
+        say: k.char
+      };
+    }
+    if (mode === "kana-trace") {
+      var strokes = JLPT.traceStrokes ? JLPT.traceStrokes(k.char) : null;
+      if (!strokes) return null;   // у слитных きゃ порядка черточек нет: режим берёт отдельные знаки
+      var order = strokes.map(function (s, i) { return (i + 1) + " " + s.label; }).join(" · ");
+      return {
+        type: "trace", key: entry.key, char: k.char, strokes: strokes,
+        ru: k.alphabetName + " [" + k.romaji + "]" + (examples ? " · " + examples : ""),
+        on: [], kun: [], ask: k.char,
+        question: "Пропишите этот знак азбуки по черточкам: начните с " +
+                  strokes.length + "-черточной записи",
+        tag: "пропись · " + strokes.length + " черточек",
+        expected: "<ruby>" + esc(k.char) + "</ruby> [" + esc(k.romaji) + "]",
+        explain: kanaLabel(k) + " · порядок черточек: " + order,
+        say: k.char
+      };
+    }
+    return null;
   }
 
   function grammarQuestion(mode, entry, pool) {
@@ -1568,11 +1838,14 @@
   /* -------------------------------------------------- смешанный тест ---- */
   // Вопросы вперемешку из нескольких режимов — как на экзамене.
   var MIX_PLAN = {
+    kana: ["kana-romaji", "kana-find", "kana-alphabet", "kana-listen", "kana-row"],
     vocab: ["choice-ru", "choice-jp", "reading", "example-blank", "pos"],
     kanji: ["kanji-reading", "kanji-meaning", "kanji-word", "kanji-strokes"],
     grammar: ["gram-build", "gram-blank", "gram-confuse", "gram-fix", "gram-example", "gram-pattern"]
   };
   var MIX_LABEL = {
+    "kana-romaji": "чтение знака", "kana-find": "знак по ромадзи", "kana-alphabet": "другая азбука",
+    "kana-listen": "знак на слух", "kana-row": "пропуск в ряду",
     "choice-ru": "значение", "choice-jp": "слово по значению", reading: "чтение",
     "example-blank": "пропуск в предложении", pos: "часть речи", typing: "написать слово",
     listening: "на слух", flash: "карточка",
@@ -1660,6 +1933,7 @@
     else if (scope === "sentence") q = sentenceQuestion(mode, entry, pool);
     else if (scope === "vocab") q = vocabQuestion(mode, entry, pool);
     else if (scope === "kanji") q = kanjiQuestion(mode, entry, pool);
+    else if (scope === "kana") q = kanaQuestion(mode, entry, pool);
     else q = grammarQuestion(mode, entry, pool);
     if (q && q.key === undefined) return null;
     if (q) { q.scope = scope; q.mode = mode; }
@@ -2495,6 +2769,14 @@
       renderShell(
         "<div class='prompt'>" + (q.tag ? "<span class='qtag'>" + esc(q.tag) + "</span>" : "") +
           esc(q.question) + sayBtn(q.ask, "inline") + "</div>" + q.prompt +
+        (q.pad && q.pad.length
+          ? "<div class='kana-pad' id='pad' role='group' aria-label='знаки этого ряда: нажмите, чтобы подставить'>" +
+              q.pad.map(function (ch) {
+                return "<button class='kana-key' data-pad='" + esc(ch) + "'>" + esc(ch) + "</button>";
+              }).join("") +
+              "<button class='kana-key undo' data-pad='back' title='стереть один знак'>⌫</button>" +
+              "<button class='kana-key undo' data-pad='clear' title='стереть всё'>✕</button></div>"
+          : "") +
         "<div class='row' style='margin-top:18px'>" +
           "<input class='input' id='ans' autocomplete='off' autocapitalize='off' autocorrect='off'" +
           " spellcheck='false' lang='ja' placeholder='ваш ответ' style='flex:1;min-width:220px'>" +
@@ -2503,6 +2785,17 @@
       );
       var input = document.getElementById("ans");
       input.focus();
+      if (q.pad && q.pad.length) {
+        Array.prototype.forEach.call(document.querySelectorAll("#pad [data-pad]"), function (b) {
+          b.onclick = function () {
+            var v = b.getAttribute("data-pad");
+            if (v === "back") input.value = String(input.value).slice(0, -1);
+            else if (v === "clear") input.value = "";
+            else input.value = String(input.value) + v;
+            input.focus();
+          };
+        });
+      }
       var checked = false;
       function checkType() {
         if (checked) return;
@@ -2646,6 +2939,7 @@
   JLPT.train = function (cfg, mount) {
     var loads = [Promise.resolve(JLPT.hints ? JLPT.hints() : null)];
     if (cfg.scope === "kanji" && JLPT.strokes) loads.push(JLPT.strokes());
+    if (cfg.scope === "kana" && JLPT.strokes) loads.push(JLPT.strokes());   // пропись каны
     if (cfg.scope === "grammar" && JLPT.grammarChunkData) loads.push(JLPT.grammarChunkData());
     Promise.all(loads).then(function (parts) {
       var hintsData = parts[0];

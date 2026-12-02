@@ -4,7 +4,7 @@
   var JLPT = window.JLPT;
   var esc = JLPT.esc, fu = JLPT.furigana;
 
-  var SCOPE_LABEL = { vocab: "Слова", kanji: "Кандзи", grammar: "Грамматика", sentence: "Предложения" };
+  var SCOPE_LABEL = { kana: "Кана", vocab: "Слова", kanji: "Кандзи", grammar: "Грамматика", sentence: "Предложения" };
 
   function modeValid(scope, id) {
     var ok = false;
@@ -74,6 +74,14 @@
     if (menuLevel) menuLevel.innerHTML = "<span class='menu-level-label'>уровень</span>" +
       levelChips(LEVEL_MENU, "lv");
     document.title = "日本語 " + lv + " — японский язык: слова, кандзи, грамматика";
+    // Хирагана и катакана — материал уровня N5: на N4 этой ссылки нет.
+    var kanaLevel = lv === "N5";
+    Array.prototype.forEach.call(document.querySelectorAll("#nav a, #menu-panel a"), function (a) {
+      if (a.getAttribute("href") !== "#/kana") return;
+      a.classList.toggle("level-off", !kanaLevel);
+      if (kanaLevel) a.removeAttribute("aria-hidden");
+      else a.setAttribute("aria-hidden", "true");
+    });
     wireLevels();
   }
 
@@ -380,10 +388,18 @@
           "<a class='card link' href='#/words'><h3>Слова " + lv + "</h3><p>" + words.length + " слов: кандзи, кана, ромадзи, часть речи, перевод и примеры.</p></a>" +
           "<a class='card link' href='#/kanji'><h3>Кандзи " + lv + "</h3><p>" + kanji.length + " иероглифов: чтения, значения, черточки, слова с этим кандзи.</p></a>" +
           "<a class='card link' href='#/grammar'><h3>Грамматика " + lv + "</h3><p>" + grammar.length + " конструкций: образование, значение, темы, примеры.</p></a>" +
-        "</div>" + journeyLine + "</section>" +
+        "</div>" + (lv === "N5"
+          ? "<div class='grid cols-1' style='margin-top:14px'><a class='card link' href='#/kana'>" +
+            "<h3>Хирагана и катакана <span class='count'>211 знаков · пропись, звучание, слова</span></h3>" +
+            "<p>Отдельный раздел уровня N5: полный ряд азбук с ромадзи и примерами слов, порядок черточек " +
+            "для прописи пальцем и 175 простых слов, записанных только каной.</p></a></div>"
+          : "") + journeyLine + "</section>" +
 
         "<section class='section'><h2>Тренировка запоминания</h2>" +
-        "<p class='sub'>28 режимов уровня " + lv + ": карточки (их можно переворачивать обратно к иероглифу), выбор перевода, чтение кандзи, аудирование, похожие конструкции, поиск ошибки и сборка предложения — как в блоке 言語知識(文法・読解) на экзамене. После ответа — пояснение: правильный ответ, подсказка из базы и пример.</p>" +
+        "<p class='sub'>" + (JLPT.trainModes || []).filter(function (m) { return m.scope !== "kana" || lv === "N5"; }).length +
+        " режимов уровня " + lv + ": " +
+        (lv === "N5" ? "азбуки (пропись каны по черточкам, чтение знака, знак по ромадзи и на слух), " : "") +
+        "карточки (их можно переворачивать обратно к иероглифу), выбор перевода, чтение кандзи, аудирование, похожие конструкции, поиск ошибки и сборка предложения — как в блоке 言語知識(文法・読解) на экзамене. После ответа — пояснение: правильный ответ, подсказка из базы и пример.</p>" +
         "<div class='grid cols-3'>" +
           modeCard("vocab", "flash") + modeCard("vocab", "reading") + modeCard("kanji", "kanji-reading") +
         "</div>" +
@@ -430,6 +446,187 @@
     ["ru", "по русскому переводу"],
     ["romaji", "по ромадзи"]
   ];
+  /* --------------------------------------------------- азбуки N5 -----------
+     Хирагана и катакана — два отдельных блока. Внутри блока знаки идут рядами
+     годзюона, дальше дзёкуон (濁点 и 半濁点), 拗音 и служебные знаки. У каждого
+     знака: ромадзи, звучание, простые слова N5 с этим знаком и порядок черточек
+     (те же данные KanjiVG, что и у прописи иероглифов). Слитные знаки вроде きゃ
+     отдельной геометрии в KanjiVG не имеют — для них показаны обе половинки.
+     Раздел относится к уровню N5: на N4 ссылки «Кана» в меню нет. */
+  var KANA_GROUP = {
+    basic: "五十音 — основные ряды", dakuten: "濁点 — звонкие пары",
+    handakuten: "半濁点 — ぱ行", youon: "拗音 — слитные с ゃ・ゅ・ょ", extra: "служебные знаки"
+  };
+  var KANA_GROUP_ORDER = ["basic", "dakuten", "handakuten", "youon", "extra"];
+  var KANA_WORDS_SHOWN = 40;
+  var kanaSel = { ex: true, words: KANA_WORDS_SHOWN };
+
+  // Слово относится к той азбуке, которой в нём больше (смешанные тоже учитываются).
+  function kanaScriptOf(word) {
+    var hira = 0, kata = 0;
+    String(word).split("").forEach(function (ch) {
+      var c = ch.charCodeAt(0);
+      if (c >= 0x3041 && c <= 0x309F) hira++;
+      else if (c >= 0x30A1 && c <= 0x30FF) kata++;
+    });
+    return kata > hira ? "kata" : "hira";
+  }
+
+  // Порядок черточек знака: целый знак или две половинки слитного (き + ゃ).
+  function kanaStrokeHtml(char, glyph) {
+    if (glyph && glyph.length) {
+      return "<div class='kana-stroke'>" + JLPT.tracePreview(char) +
+        "<a class='kana-trace' title='прописать " + esc(char) + " по черточкам' " +
+        "href='#/train?scope=kana&mode=kana-trace&level=N5&keys=" + encodeURIComponent(char) + "'>✍️ " +
+        glyph.length + "</a></div>";
+    }
+    if (char.length === 2) {
+      var parts = char.split("");
+      var previews = parts.map(function (p) {
+        var g = JLPT.strokePaths(p);
+        return g && g.length ? JLPT.tracePreview(p) : "";
+      });
+      if (previews[0] && previews[1]) {
+        return "<div class='kana-stroke kana-stroke-parts'>" + previews.join("<span class='kana-plus'>+</span>") +
+          "<span class='kana-stroke-note'>" + esc(char) + " = " + esc(parts[0]) + " + " + esc(parts[1]) + "</span></div>";
+      }
+    }
+    return "";
+  }
+
+  function kanaCellHtml(e, glyphs, level) {
+    var ex = kanaSel.ex ? (e.ex || []).slice(0, 2).map(function (w) {
+      return "<span class='kana-ex-item' title='" + esc(w.ru) + "'>" + esc(w.w) +
+             " <i>" + esc(w.romaji) + "</i></span>";
+    }).join("") : "";
+    return "<div class='kana-cell'>" +
+      "<button class='kana-sign' data-say=\"" + esc(e.char) + "\" title=\"Прослушать " + esc(e.char) + "\">" +
+        esc(e.char) + "</button>" +
+      "<span class='kana-romaji'>" + esc(e.romaji) + "</span>" +
+      kanaStrokeHtml(e.char, glyphs[e.char]) +
+      (e.note ? "<span class='kana-note'>" + esc(e.note) + "</span>" : "") +
+      (ex ? "<div class='kana-ex'>" + ex + "</div>" : "") +
+      "</div>";
+  }
+
+  function kanaWordsHtml(words, limit) {
+    var shown = limit ? words.slice(0, limit) : words;
+    var cards = shown.map(function (w) {
+      return "<div class='kana-word'>" +
+        "<button class='kana-word-jp' data-say=\"" + esc(w.w) + "\" title='Прослушать слово'>" + esc(w.w) + "</button>" +
+        "<span class='kana-word-romaji'>" + esc(w.romaji) + "</span>" +
+        "<span class='kana-word-ru'>" + esc(w.ru) + "</span></div>";
+    }).join("");
+    var more = (limit && words.length > limit)
+      ? "<div class='row'><button class='btn ghost mini' data-more-words='1'>показать все " +
+        words.length + " слов</button></div>" : "";
+    return cards + more;
+  }
+
+  function kanaBlockHtml(set, data, glyphs) {
+    var byGroup = {};
+    set.entries.forEach(function (e) { (byGroup[e.group] = byGroup[e.group] || []).push(e); });
+    var groups = KANA_GROUP_ORDER.filter(function (g) { return byGroup[g]; }).map(function (g) {
+      var list = byGroup[g];
+      if (g === "extra") {
+        return "<div class='kana-group'><h3>" + esc(KANA_GROUP[g]) +
+          "<span class='pill'>" + list.length + "</span></h3>" +
+          "<div class='kana-cells kana-cells-loose'>" +
+          list.map(function (e) { return kanaCellHtml(e, glyphs, set.id); }).join("") + "</div></div>";
+      }
+      var rows = {};
+      list.forEach(function (e) { (rows[e.row] = rows[e.row] || []).push(e); });
+      var rowsHtml = Object.keys(rows).map(function (label) {
+        return "<div class='kana-row'><span class='kana-row-label'>" + esc(label) + "行</span>" +
+          "<div class='kana-cells'>" + rows[label].map(function (e) {
+            return kanaCellHtml(e, glyphs, set.id);
+          }).join("") + "</div></div>";
+      }).join("");
+      return "<div class='kana-group'><h3>" + esc(KANA_GROUP[g]) +
+        "<span class='pill'>" + list.length + "</span></h3>" + rowsHtml + "</div>";
+    }).join("");
+
+    var words = (data.kanaWords || []).filter(function (w) { return kanaScriptOf(w.w) === set.id; });
+    var traceable = set.entries.filter(function (e) { return glyphs[e.char] && glyphs[e.char].length; }).length;
+    var withEx = set.entries.filter(function (e) { return (e.ex || []).length; }).length;
+    return "<section class='kana-block' id='kana-" + set.id + "'>" +
+      "<div class='kana-block-head'>" +
+        "<h2>" + esc(set.name) + " <span class='kana-jp'>" + esc(set.kana) + "</span></h2>" +
+        "<p class='lead'>" + esc(set.where) + "</p>" +
+        "<div class='row kana-facts'>" +
+          "<span class='pill'>" + set.entries.length + " знаков</span>" +
+          "<span class='pill'>" + withEx + " с примерами</span>" +
+          "<span class='pill'>✍️ " + traceable + " можно прописать</span>" +
+          "<span class='pill'>" + words.length + " слов только этой азбукой</span>" +
+        "</div>" +
+        "<div class='row kana-block-actions'>" +
+          "<a class='btn pink mini' href='#/train?scope=kana&level=N5&alphabet=" + set.id + "'>тренировать" +
+          "<span class='mini-sub'>знаки этой азбуки</span></a>" +
+          "<a class='btn mini' href='#/train?scope=kana&mode=kana-listen&level=N5&alphabet=" + set.id + "'>тест на слух</a>" +
+          "<a class='btn mini' href='#/train?scope=kana&mode=kana-trace&level=N5&alphabet=" + set.id + "'>прописать азбуку</a>" +
+        "</div>" +
+      "</div>" +
+      groups +
+      "<details class='kana-words-box' open><summary><span class='caret'>▶</span>Простые слова этой азбуки " +
+        "<span class='hint'>пишутся только " + esc(set.name.toLowerCase()) + "ой · уровень N5</span></summary>" +
+        "<div class='kana-words'>" + kanaWordsHtml(words, kanaSel.words) + "</div></details>" +
+      "</section>";
+  }
+
+  function pageKana(query) {
+    if (query.level) JLPT.setLevel(query.level);
+    var lv = JLPT.level();
+    if (query.ex) kanaSel.ex = query.ex !== "off";
+    if (query.all) kanaSel.words = 0;
+    if (lv !== "N5") {
+      setHTML(appEl,
+        "<section class='section kana-page'><h1>Хирагана и катакана</h1>" +
+        "<div class='notice'>Азбуки — часть уровня <b>N5</b>: их изучают раньше слов и иероглифов. " +
+        "Переключите уровень на N5, чтобы открыть раздел с знаками, прописью, звучанием и простыми словами.</div>" +
+        levelTabs() + "</section>");
+      wireLevels();
+      return;
+    }
+    setHTML(appEl, "<section class='section kana-page'><div class='empty'>Загружаю азбуки…</div></section>");
+    Promise.all([JLPT.kana(), JLPT.strokes()]).then(function (parts) {
+      var data = parts[0], strokes = parts[1];
+      if (!data || !(data.alphabets || []).length) {
+        setHTML(appEl, "<section class='section kana-page'><div class='empty'>Данные азбук не загрузились.</div></section>");
+        return;
+      }
+      var glyphs = (strokes && strokes.glyphs) || {};
+      var total = data.alphabets.reduce(function (n, s) { return n + s.entries.length; }, 0);
+      var traceable = data.alphabets.reduce(function (n, s) {
+        return n + s.entries.filter(function (e) { return glyphs[e.char] && glyphs[e.char].length; }).length;
+      }, 0);
+      setHTML(appEl,
+        "<section class='section kana-page'>" +
+        "<h1>Хирагана и катакана <span class='pill'>" + total + " знаков</span></h1>" +
+        "<p class='lead'>Две азбуки одного и того же звука: у каждого знака хираганы есть такой же знак " +
+        "катаканы. Н5 начинают с них: сначала эти 211 знаков и простые слова, записанные только каной " +
+        "(かばん, テレビ, おいしい), и только потом иероглифы. Нажмите на знак, чтобы его услышать, " +
+        "и прописывайте по черточкам — порядок тот же, что у иероглифов.</p>" +
+        "<div class='row kana-actions'>" +
+          "<a class='btn pink' href='#/train?scope=kana&level=N5'>🎯 Тренировать и тестировать</a>" +
+          "<a class='btn' href='#/train?scope=kana&mode=kana-trace&level=N5'>✍️ Прописать " + traceable + " знаков</a>" +
+          "<button class='btn ghost mini" + (kanaSel.ex ? " active" : "") + "' id='kana-ex' " +
+            "aria-pressed='" + (kanaSel.ex ? "true" : "false") + "'>примеры слов</button>" +
+        "</div>" +
+        levelTabs() +
+        "<div class='kana-blocks'>" +
+          data.alphabets.map(function (set) { return kanaBlockHtml(set, data, glyphs); }).join("") +
+        "</div>" +
+        "<p class='hint'>Геометрия черточек: KanjiVG (CC BY-SA 3.0) · порядок слогов: годзюон.</p>" +
+        "</section>");
+      wireLevels();
+      var exBtn = document.getElementById("kana-ex");
+      if (exBtn) exBtn.onclick = function () { kanaSel.ex = !kanaSel.ex; pageKana({}); };
+      Array.prototype.forEach.call(document.querySelectorAll("[data-more-words]"), function (b) {
+        b.onclick = function () { kanaSel.words = 0; pageKana({}); };
+      });
+    });
+  }
+
   function pageWords(preset) {
     if (preset && preset.level) JLPT.setLevel(preset.level);
     var lv = JLPT.level();
@@ -927,7 +1124,7 @@
   }
 
   /* ------------------------------------------------- train page --------- */
-  var trainSel = { scope: "vocab", mode: "flash", count: 20, focus: "mix", kind: "all" };
+  var trainSel = { scope: "vocab", mode: "flash", count: 20, focus: "mix", kind: "all", alphabet: "all" };
   /* Подсказки в прописи иероглифов (режим «Пропись иероглифа»): образец — весь
      иероглиф, черточка — только нужная сейчас, по памяти — пустая клетка.
      Строгость решает, засчитывать ли черточку, оборванную на середине: строгая
@@ -951,10 +1148,20 @@
   // повторение (train.js при test=true не обновляет карточки памяти).
   var KIND_LABEL = { all: "все режимы", drill: "тренировка", test: "тесты" };
 
+  // Порядок вкладок тренажёра: на N5 первым идёт раздел «Кана» — азбуки учат до слов и кандзи.
+  function scopeTabs(lv) {
+    var tabs = [["vocab", "Слова"], ["kanji", "Кандзи"], ["grammar", "Грамматика"], ["sentence", "Предложения"]];
+    if (lv === "N5") tabs.unshift(["kana", "Кана"]);
+    return tabs;
+  }
+
   function pageTrain(query) {
     if (query.level) JLPT.setLevel(query.level);
     var lv = JLPT.level();
     if (query.scope) trainSel.scope = query.scope;
+    if (query.alphabet) trainSel.alphabet = query.alphabet;
+    // Азбук на уровне N4 нет: с такой ссылкой возвращаемся к словам этого уровня.
+    if (trainSel.scope === "kana" && lv !== "N5") trainSel.scope = "vocab";
     trainSel.keys = query.keys ? query.keys.split(",").filter(Boolean) : null;
     if (query.mode && modeValid(trainSel.scope, query.mode)) trainSel.mode = query.mode;
     if (!modeValid(trainSel.scope, trainSel.mode)) trainSel.mode = "flash";
@@ -986,7 +1193,7 @@
     setHTML(appEl,
       "<section class='section train-top'>" +
       playStrip("to-modes", "другие режимы", "#/train") +
-      subtabs([["vocab", "Слова"], ["kanji", "Кандзи"], ["grammar", "Грамматика"], ["sentence", "Предложения"]], trainSel.scope, "s") +
+      subtabs(scopeTabs(lv), trainSel.scope, "s") +
       levelTabs() +
       subtabs([["all", "все режимы"], ["drill", "тренировка"], ["test", "тесты"]], trainSel.kind, "k") +
       (trainSel.keys ? "<div class='notice'>Тренировка из выбранного вами набора (" + trainSel.keys.length + "). <a href='#/train'>сбросить</a></div>" : "") +
@@ -997,9 +1204,15 @@
         labelOf(COUNTS, trainSel.count, "20"),
         group("какие карточки", chips("f", FOCUSES, trainSel.focus)) +
         group("вопросов за заход", chips("c", COUNTS, trainSel.count)) +
-        (trainSel.scope === "kanji"
+        (trainSel.scope === "kana"
+          ? group("какая азбука", chips("a", [["all", "обе азбуки"], ["hira", "только хирагана"], ["kata", "только катакана"]], trainSel.alphabet) +
+              "<p class='hint'>«обе азбуки» — знаки вперемешку: так проверяют, что один и тот же звук в хирагане и " +
+              "катакане вы узнаёте в обеих. Слова, записанные только каной (かばん, テレビ), идут теми же " +
+              "режимами, что и раздел «Слова», и попадают в ту же очередь памяти.</p>")
+          : "") +
+        (trainSel.scope === "kanji" || trainSel.scope === "kana"
           ? group("подсказки в прописи", chips("g", TRACE_GUIDES, traceGuide) +
-              "<p class='hint'>Для режима «Пропись иероглифа»: «образец целиком» — весь иероглиф виден серым, " +
+              "<p class='hint'>Для режимов «Пропись иероглифа» и «Пропись каны»: «образец целиком» — весь знак виден серым, " +
               "«только черточка» — на доске подсказана та черточка, которую нужно вести сейчас, " +
               "«по памяти» — пустая клетка. Порядок черточек проверяется по KanjiVG.</p>") +
             group("строгость прописи", chips("t", TRACE_STRICT, traceStrict) +
@@ -1047,6 +1260,12 @@
       };
     });
     wireLevels();
+    Array.prototype.forEach.call(document.querySelectorAll("[data-a]"), function (b) {
+      b.onclick = function () {
+        trainSel.alphabet = b.getAttribute("data-a");
+        Array.prototype.forEach.call(document.querySelectorAll("[data-a]"), function (x) { x.classList.toggle("active", x === b); });
+      };
+    });
     Array.prototype.forEach.call(document.querySelectorAll("[data-k]"), function (b) {
       b.onclick = function () {
         trainSel.kind = b.getAttribute("data-k");
@@ -1109,7 +1328,7 @@
       }
       mount.innerHTML = "<div class='empty'>Подбираю карточки…</div>";
       JLPT.hints().then(function () {
-      JLPT.pool(trainSel.scope, lv).then(function (pool) {
+      JLPT.pool(trainSel.scope, lv, { mode: modeId, alphabet: trainSel.alphabet }).then(function (pool) {
         if (trainSel.scope === "vocab" && modeId === "reading") {
           pool = pool.filter(function (e) { return !e.data.kanaOnly; });
         }
@@ -1406,6 +1625,7 @@
     closeMenu();
     // при переходе между разделами «игровое» уплотнение страницы снимается
     if (document.body && document.body.classList) document.body.classList.remove("playing");
+    if (top === "kana") return pageKana(r.query);
     if (top === "words") return pageWords(r.query);
     if (top === "kanji") return r.path[1] ? pageKanjiChar(r.path[1]) : pageKanji(r.query);
     if (top === "grammar") return pageGrammar(r.query);

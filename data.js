@@ -48,6 +48,14 @@
   };
   JLPT.vocabByLevel = function (level) { return loadChunk(level === "N5" ? "vocabN5" : "vocabN4"); };
 
+  /* Азбуки уровня N5: хирагана и катакана с ромадзи, примерами слов и порядком черточек.
+     Материал относится только к N5, поэтому чанк один и не зависит от выбранного уровня. */
+  let kanaPromise = null;
+  JLPT.kana = function () {
+    if (!kanaPromise) kanaPromise = loadChunk("kana").catch(function () { return null; });
+    return kanaPromise;
+  };
+
   /* Пазлы предложений (плитки-слова для «сбора предложения на слух») и карты пути. */
   let puzzlesPromise = null;
   JLPT.puzzles = function (level) {
